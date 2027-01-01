@@ -1,7 +1,7 @@
 ---
 tracker_id: "2"
 remote: "https://github.com/wqwz111/bmad-glab/issues/2"
-tracker_status: "backlog"
+tracker_status: "done"
 type: epic
 title: "手工交付闭环与 13 个 GitLab Skills"
 parent: "initiative-bmad-glab"

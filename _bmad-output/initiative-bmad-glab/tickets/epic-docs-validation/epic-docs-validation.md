@@ -1,7 +1,7 @@
 ---
 tracker_id: "4"
 remote: "https://github.com/wqwz111/bmad-glab/issues/4"
-tracker_status: "backlog"
+tracker_status: "done"
 type: epic
 title: "文档、宿主兼容、验证与 v0.1.0 交付"
 parent: "initiative-bmad-glab"

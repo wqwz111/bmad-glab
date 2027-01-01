@@ -1,7 +1,7 @@
 ---
 tracker_id: "3"
 remote: "https://github.com/wqwz111/bmad-glab/issues/3"
-tracker_status: "backlog"
+tracker_status: "done"
 type: epic
 title: "Autopilot、统一 Intake 与外部反馈"
 parent: "initiative-bmad-glab"

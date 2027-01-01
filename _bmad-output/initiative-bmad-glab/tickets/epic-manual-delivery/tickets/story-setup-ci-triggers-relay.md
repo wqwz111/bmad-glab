@@ -14,7 +14,7 @@ refined: true
 hitl: false
 risk: "high"
 remote: "https://github.com/wqwz111/bmad-glab/issues/12"
-tracker_status: in-progress
+tracker_status: done
 origin: "planned_issue"
 admitted_at: "2027-01-01T16:04:11Z"
 admitted_from_hash: "sha256:12a59bb36d769bdc11fc6f19f05378f467897c6c24fd179fe942a1e8b973b9ae"

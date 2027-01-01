@@ -1,7 +1,7 @@
 ---
 tracker_id: "1"
 remote: "https://github.com/wqwz111/bmad-glab/issues/1"
-tracker_status: "backlog"
+tracker_status: "done"
 type: epic
 title: "GitLab 控制面与工程基线"
 parent: "initiative-bmad-glab"
