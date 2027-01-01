@@ -1,21 +1,29 @@
 import { spawnSync } from 'node:child_process';
-import { chmodSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
+import {
+  chmodSync,
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  writeFileSync,
+} from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { evaluateAutoMergeGuards } from '../../skills/bmad-glab-autopilot/scripts/autopilot.mjs';
-import { createTempProject, REPO_ROOT } from '../fixtures/gitlab-fixture.mjs';
+import { addIssue, createTempProject, REPO_ROOT } from '../fixtures/gitlab-fixture.mjs';
 
 const AUTOPILOT = path.join(REPO_ROOT, 'skills/bmad-glab-autopilot/scripts/autopilot.mjs');
 
-function teaRoot() {
+function teaRoot(version = '4.10.3') {
   const root = mkdtempSync(path.join(tmpdir(), 'bmad-tea-consume-'));
   mkdirSync(path.join(root, 'bmod-tea'), { recursive: true });
   writeFileSync(
     path.join(root, 'bmod-tea/bmod.toml'),
-    '[bmod]\ncode = "tea"\nversion = "4.10.3"\n',
+    `[bmod]\ncode = "tea"\nversion = "${version}"\n`,
   );
   for (const skill of [
+    'bmod-tea',
     'bmad-tea-test-design',
     'bmad-tea-automate',
     'bmad-tea-test-review',
@@ -53,11 +61,15 @@ function makeCodexFake(root, { forbiddenPath = false } = {}) {
     "execFileSync('git', ['commit', '-m', 'feat: implement story']);",
     '}',
     "const sha = execFileSync('git', ['rev-parse', 'HEAD'], { encoding: 'utf8' }).trim();",
+    "const story = (prompt.match(/target\\.id=([^\\s，]+)/) || [])[1] || '1.1';",
+    "const runKey = (prompt.match(/runKey=([^\\s，]+)/) || [])[1] || 'story-1.1';",
     "mkdirSync('_bmad-output/test-artifacts/trace', { recursive: true });",
-    'const summary = { collection_status: "COLLECTED", gate_status: "PASS", source_sha: sha, runKey: "story-demo", target: { id: "1.1" }, blockers: [], gate_criteria: { p0_status: "MET", p1_status: "MET", overall_status: "MET" } };',
-    'const decision = { collection_status: "COLLECTED", gate_status: "PASS", source_sha: sha, runKey: "story-demo", target: { id: "1.1" }, blockers: [], critical_open: 0 };',
-    "writeFileSync('_bmad-output/test-artifacts/trace/e2e-trace-summary-story-demo.json', JSON.stringify(summary));",
-    "writeFileSync('_bmad-output/test-artifacts/trace/gate-decision-story-demo.json', JSON.stringify(decision));",
+    'const summary = { schema_version: "0.3.0", collection_status: "COLLECTED", gate_status: "PASS", gate_basis: "priority_thresholds", source_sha: sha, runKey: runKey, target: { type: "story", id: story }, blockers: [], gate_criteria: { p0_status: "MET", p1_status: "MET", overall_status: "MET" } };',
+    'const decision = { schema_version: "0.1.0", collection_status: "COLLECTED", gate_status: "PASS", gate_basis: "priority_thresholds", source_sha: sha, runKey: runKey, target: { type: "story", id: story }, blockers: [], p0_status: "MET", p1_status: "MET", overall_status: "MET", gate_policy: { p0_required: 100, p1_target: 90, p1_minimum: 80, overall_minimum: 80 }, critical_open: 0 };',
+    "writeFileSync('_bmad-output/test-artifacts/trace/e2e-trace-summary-' + runKey + '.json', JSON.stringify(summary));",
+    "writeFileSync('_bmad-output/test-artifacts/trace/gate-decision-' + runKey + '.json', JSON.stringify(decision));",
+    "writeFileSync('_bmad-output/test-artifacts/trace/traceability-matrix-' + runKey + '.md', '---\\nrunKey: \"' + runKey + '\"\\ntargetId: \"' + story + '\"\\n---\\n\\n# Trace\\n\\n' + sha + '\\n' + runKey + '\\n\\n## Gate Decision: PASS\\n');",
+    "for (const directory of ['test-design', 'automate', 'test-review']) { mkdirSync('_bmad-output/test-artifacts/' + directory, { recursive: true }); const body = directory === 'test-design' ? '---\\nworkflowStatus: completed\\n---\\n\\n# Test Design\\n' : directory === 'test-review' ? '# Test Review\\n\\n## Executive Summary\\n\\n**Recommendation**: Approve\\n\\n## Decision\\n\\n**Recommendation**: Approve\\n' : '# ' + directory; writeFileSync('_bmad-output/test-artifacts/' + directory + '/' + directory + '-' + runKey + '.md', body); }",
   ].filter(Boolean);
   writeFileSync(scriptPath, `${lines.join('\n')}\n`);
   chmodSync(scriptPath, 0o755);
@@ -86,7 +98,16 @@ function setAutoMerge(fixture) {
   return policy;
 }
 
-function consume(fixture, codex, tea, policy) {
+function setConsumeMode(fixture, mode) {
+  const policy = path.join(fixture.root, '_bmad/custom/glab-intake.toml');
+  writeFileSync(
+    policy,
+    readFileSync(policy, 'utf8').replace('[consume]\nmode = "auto"', `[consume]\nmode = "${mode}"`),
+  );
+  return policy;
+}
+
+function consume(fixture, codex, tea, policy, extraArgs = []) {
   return spawnSync(
     process.execPath,
     [
@@ -104,6 +125,7 @@ function consume(fixture, codex, tea, policy) {
       tea,
       '--timeout-ms',
       '20000',
+      ...extraArgs,
     ],
     { cwd: fixture.root, env: envFor(fixture), encoding: 'utf8' },
   );
@@ -174,6 +196,39 @@ describe('Autopilot consume', () => {
     expect(leaf).toMatch(/^tracker_status: done$/m);
   }, 30000);
 
+  it('reconciles a pending auto-merge on a later consume after CI turns green', () => {
+    const fixture = createTempProject();
+    const policy = setAutoMerge(fixture);
+    fixture.state.auto_pipeline = {
+      status: 'running',
+      jobs: [{ id: 1, name: 'test', status: 'running' }],
+    };
+    fixture.glab.writeState(fixture.state);
+    const tea = teaRoot();
+    const codex = makeCodexFake(fixture.root);
+    const first = consume(fixture, codex, tea, policy);
+    expect(first.status, first.stderr || first.stdout).toBe(0);
+    expect(JSON.parse(first.stdout).runs[0].status).toBe('waiting_ci');
+    const callsAfterFirst = JSON.parse(readFileSync(codex.logPath, 'utf8')).length;
+    expect(callsAfterFirst).toBe(2);
+
+    const state = fixture.glab.readState();
+    const project = state.projects['gitlab.example.com/platform/issue-tracker'];
+    project.merge_requests['1'].head_pipeline.status = 'success';
+    project.pipelines['801'].status = 'success';
+    project.pipeline_jobs['801'] = [{ id: 1, name: 'test', status: 'success' }];
+    fixture.glab.writeState(state);
+
+    const second = consume(fixture, codex, tea, policy);
+    expect(second.status, second.stderr || second.stdout).toBe(0);
+    expect(JSON.parse(second.stdout).runs[0].status).toBe('done');
+    const finalState = fixture.glab.readState();
+    expect(
+      finalState.projects['gitlab.example.com/platform/issue-tracker'].merge_requests['1'].state,
+    ).toBe('merged');
+    expect(JSON.parse(readFileSync(codex.logPath, 'utf8'))).toHaveLength(callsAfterFirst);
+  }, 40000);
+
   it('blocks forbidden changed paths before opening an MR', () => {
     const fixture = createTempProject();
     const policy = path.join(fixture.root, '_bmad/custom/glab-intake.toml');
@@ -191,6 +246,93 @@ describe('Autopilot consume', () => {
       fixture.glab.readState().projects['gitlab.example.com/platform/issue-tracker'].merge_requests,
     ).toEqual({});
   }, 30000);
+
+  it('fails closed before Codex when the fixed TEA version is unavailable', () => {
+    const fixture = createTempProject();
+    const policy = path.join(fixture.root, '_bmad/custom/glab-intake.toml');
+    const codex = makeCodexFake(fixture.root);
+    const result = consume(fixture, codex, teaRoot('4.10.2'), policy);
+    expect(result.status).toBe(1);
+    expect(JSON.parse(result.stdout).runs[0]).toMatchObject({
+      status: 'blocked',
+      stage: 'tea_preflight',
+      failure_kind: 'tea_unavailable',
+    });
+    expect(existsSync(codex.logPath)).toBe(false);
+  }, 30000);
+
+  it('commits a materialized ticket baseline so the story worktree can find it', () => {
+    const fixture = createTempProject();
+    const state = fixture.glab.readState();
+    addIssue(state, 'platform/issue-tracker', {
+      iid: 43,
+      title: 'Auto materialized GitLab story',
+      description: '## Requirements\n\n- Works.\n\n## Verification\n\nVerify: test.',
+      labels: ['story', 'backlog'],
+    });
+    fixture.glab.writeState(state);
+    const policy = path.join(fixture.root, '_bmad/custom/glab-intake.toml');
+    const codex = makeCodexFake(fixture.root);
+    const result = consume(fixture, codex, teaRoot(), policy, ['--issue', '43']);
+    expect(result.status, result.stderr || result.stdout).toBe(0);
+    const report = JSON.parse(result.stdout);
+    expect(report.runs[0].status).toBe('review_opened');
+    expect(report.changed_files).toContain('_bmad-output/backlog/story-issue-43.md');
+    expect(existsSync(path.join(fixture.root, '_bmad-output/backlog/story-issue-43.md'))).toBe(
+      true,
+    );
+    expect(
+      spawnSync('git', ['status', '--porcelain', '--', '_bmad-output'], {
+        cwd: fixture.root,
+        encoding: 'utf8',
+      }).stdout.trim(),
+    ).toBe('');
+    expect(
+      spawnSync('git', ['log', '-1', '--format=%s'], {
+        cwd: fixture.root,
+        encoding: 'utf8',
+      }).stdout,
+    ).toContain('chore(intake): materialize');
+  }, 30000);
+
+  it('requires a trusted /bmad run command in assist mode and for hitl tickets', () => {
+    const assistFixture = createTempProject();
+    const assistPolicy = setConsumeMode(assistFixture, 'assist');
+    const assistCodex = makeCodexFake(assistFixture.root);
+    const unauthorized = consume(assistFixture, assistCodex, teaRoot(), assistPolicy);
+    expect(unauthorized.status, unauthorized.stderr || unauthorized.stdout).toBe(0);
+    expect(JSON.parse(unauthorized.stdout).runs[0]).toMatchObject({
+      status: 'skipped',
+      reason: 'run_command_required',
+    });
+
+    const assistState = assistFixture.glab.readState();
+    assistState.projects['gitlab.example.com/platform/issue-tracker'].notes['42'].push({
+      id: 10,
+      body: '/bmad run',
+      author: { id: 1, username: 'maintainer' },
+      created_at: '2027-01-01T03:00:00Z',
+    });
+    assistFixture.glab.writeState(assistState);
+    const authorized = consume(assistFixture, assistCodex, teaRoot(), assistPolicy);
+    expect(authorized.status, authorized.stderr || authorized.stdout).toBe(0);
+    expect(JSON.parse(authorized.stdout).runs[0].status).toBe('review_opened');
+
+    const hitlFixture = createTempProject();
+    const policy = path.join(hitlFixture.root, '_bmad/custom/glab-intake.toml');
+    const storyPath = path.join(
+      hitlFixture.root,
+      '_bmad-output/initiative-demo/tickets/epic-demo/tickets/story-demo.md',
+    );
+    writeFileSync(storyPath, readFileSync(storyPath, 'utf8').replace('hitl: false', 'hitl: true'));
+    const hitlCodex = makeCodexFake(hitlFixture.root);
+    const blocked = consume(hitlFixture, hitlCodex, teaRoot(), policy);
+    expect(blocked.status, blocked.stderr || blocked.stdout).toBe(0);
+    expect(JSON.parse(blocked.stdout).runs[0]).toMatchObject({
+      status: 'skipped',
+      reason: 'run_command_required',
+    });
+  }, 60000);
 });
 
 describe('auto-merge guard matrix', () => {
@@ -207,6 +349,8 @@ describe('auto-merge guard matrix', () => {
       mr: {
         state: 'opened',
         draft: false,
+        source_project_id: 100,
+        target_project_id: 100,
         has_conflicts: false,
         detailed_merge_status: 'mergeable',
         target_branch: 'main',

@@ -64,9 +64,10 @@ export function renderProposalComment(
 export function parseProposalComments(notes = []) {
   const proposals = [];
   for (const note of notes) {
+    if (note?.trusted !== true) continue;
     const body = String(note.body ?? '');
     const marker = body.match(
-      /<!--\s*bmad-glab:feedback-proposal\s+hash=([a-f0-9]{64})\s+source_hash=([a-f0-9]{64})\s+model_profile=([^\s]+)\s*-->/,
+      /^\s*<!--\s*bmad-glab:feedback-proposal\s+hash=([a-f0-9]{64})\s+source_hash=([a-f0-9]{64})\s+model_profile=([^\s]+)\s*-->/,
     );
     if (!marker) continue;
     const jsonMatch = body.match(new RegExp(`${FENCE}json\\s*([\\s\\S]*?)\\s*${FENCE}`));

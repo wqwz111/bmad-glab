@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto';
 import { readFileSync } from 'node:fs';
-import { parseToml } from '../../bmad-glab-gitlab-ops/scripts/gitlab-core.mjs';
+import { parseToml, sanitizeSingleLine } from '../../bmad-glab-gitlab-ops/scripts/gitlab-core.mjs';
 
 export const POLICY_VERSION = 2;
 export const VALID_MODES = new Set(['off', 'observe', 'assist', 'auto']);
@@ -24,6 +24,14 @@ export const DEFAULT_TYPE_LABELS = Object.freeze({
   bug: ['bug'],
   epic: ['epic'],
 });
+const MODEL_KEY_ENV_RE = /^[A-Z][A-Z0-9_]*_API_KEY$/;
+const FORBIDDEN_MODEL_KEY_RE =
+  /(?:GITLAB|GLAB|GITHUB|GH_|CI_JOB|TICKET|BMAD|DEPLOY|RELAY|SYNC|AUTOPILOT)/i;
+
+export function isAllowedModelKeyEnv(name) {
+  const value = String(name ?? '');
+  return MODEL_KEY_ENV_RE.test(value) && !FORBIDDEN_MODEL_KEY_RE.test(value);
+}
 
 export function stableStringify(value) {
   if (value === null || typeof value !== 'object') return JSON.stringify(value);
@@ -116,25 +124,31 @@ export function validatePolicy(policy, { strict = true, env = process.env } = {}
     if (!roles[role]) errors.push(`model_role_missing:${role}`);
     else if (!profiles[roles[role]]) errors.push(`model_profile_missing:${roles[role]}`);
   }
-  const roleEnvs = new Map();
-  for (const [role, profileName] of Object.entries(roles)) {
-    const profile = profiles[profileName];
+  for (const [profileName, profile] of Object.entries(profiles)) {
     if (!profile) continue;
     if (!profile.model) errors.push(`model_missing:${profileName}`);
-    if (!/^[A-Z][A-Z0-9_]*$/.test(String(profile.api_key_env ?? ''))) {
-      errors.push(`model_api_key_env_invalid:${profileName}`);
+    if (profile.provider && !/^[A-Za-z0-9_-]+$/.test(String(profile.provider))) {
+      errors.push(`model_provider_invalid:${profileName}`);
     }
-    if (profile.model && profile.api_key_env) {
-      const list = roleEnvs.get(profile.api_key_env) ?? [];
-      list.push(role);
-      roleEnvs.set(profile.api_key_env, list);
+    if (!isAllowedModelKeyEnv(profile.api_key_env)) {
+      errors.push(`model_api_key_env_invalid:${profileName}`);
     }
   }
   const triageMode = intake.triage?.mode ?? 'off';
   if (!['off', 'proposal', 'auto'].includes(triageMode)) errors.push('triage_mode_invalid');
+  const external = intake.external_feedback ?? {};
+  const effectiveTriageProfileName = intake.triage?.model_profile || roles.triage;
+  const effectiveFeedbackProfileName =
+    intake.external_feedback?.analysis?.model_profile || roles.feedback_analysis;
+  if (triageMode !== 'off' && !profiles[effectiveTriageProfileName]) {
+    errors.push(`model_profile_missing:${effectiveTriageProfileName}`);
+  }
+  if (external.enabled && !profiles[effectiveFeedbackProfileName]) {
+    errors.push(`model_profile_missing:${effectiveFeedbackProfileName}`);
+  }
   const consumeBudget = policy.consume ?? {};
   if (policy.enabled && triageMode !== 'off') {
-    const triageProfile = profiles[roles.triage];
+    const triageProfile = profiles[effectiveTriageProfileName];
     if (!triageProfile) errors.push('triage_profile_missing');
     else {
       for (const role of ['plan', 'implement', 'review']) {
@@ -145,10 +159,19 @@ export function validatePolicy(policy, { strict = true, env = process.env } = {}
       }
     }
   }
-  const external = intake.external_feedback ?? {};
   if (typeof external.enabled !== 'boolean') errors.push('external_feedback_enabled_invalid');
+  const expectedFeedbackLabels = {
+    new: 'feedback:new',
+    proposed: 'feedback:proposed',
+    needs_clarification: 'feedback:needs-clarification',
+  };
+  for (const [key, expected] of Object.entries(expectedFeedbackLabels)) {
+    if (external.status_labels?.[key] !== expected) {
+      errors.push('external_feedback_status_labels_invalid');
+    }
+  }
   if (external.enabled) {
-    const feedbackProfile = profiles[roles.feedback_analysis];
+    const feedbackProfile = profiles[effectiveFeedbackProfileName];
     if (!feedbackProfile) errors.push('feedback_profile_missing');
     else {
       for (const [role, profileName] of Object.entries(roles)) {
@@ -160,23 +183,25 @@ export function validatePolicy(policy, { strict = true, env = process.env } = {}
       }
       if (
         triageMode !== 'off' &&
-        profiles[roles.triage]?.api_key_env === feedbackProfile.api_key_env
+        profiles[effectiveTriageProfileName]?.api_key_env === feedbackProfile.api_key_env
       ) {
         errors.push('triage_and_feedback_api_keys_must_be_separate');
       }
     }
   }
-  for (const [role, profileName] of Object.entries(roles)) {
-    const profile = profiles[profileName];
+  for (const [profileName, profile] of Object.entries(profiles)) {
     if (!profile?.base_url) continue;
     if (profile.base_url.startsWith('https://')) continue;
     if (/^http:\/\/(?:localhost|127\.0\.0\.1)(?::\d+)?(?:\/|$)/.test(profile.base_url)) continue;
-    errors.push(`model_base_url_must_be_https:${role}`);
+    errors.push(`model_base_url_must_be_https:${profileName}`);
   }
   if (!VALID_MODES.has(consumeBudget.mode)) errors.push('consume_mode_invalid');
   if (typeof consumeBudget.auto_merge !== 'boolean') errors.push('consume_auto_merge_invalid');
   if (typeof consumeBudget.require_ci_green !== 'boolean')
     errors.push('consume_require_ci_green_invalid');
+  if (consumeBudget.auto_merge === true && consumeBudget.require_ci_green !== true) {
+    errors.push('auto_merge_requires_ci_green');
+  }
   if (!Array.isArray(consumeBudget.statuses) || consumeBudget.statuses.length === 0) {
     errors.push('consume_statuses_invalid');
   }
@@ -205,6 +230,13 @@ export function validatePolicy(policy, { strict = true, env = process.env } = {}
     }
     const windows = policy.schedule?.windows ?? [];
     for (const window of windows) {
+      try {
+        new Intl.DateTimeFormat('en-US', {
+          timeZone: window.timezone || policy.timezone || 'UTC',
+        }).format(new Date());
+      } catch {
+        errors.push(`schedule_window_timezone_invalid:${window.name || 'unnamed'}`);
+      }
       if (
         !Array.isArray(window.dates) &&
         (!Array.isArray(window.days) || window.days.length === 0)
@@ -282,23 +314,52 @@ export function localTimeParts(date, timeZone) {
 export function currentScheduleWindow(policy, now = new Date()) {
   const windows = policy.schedule?.windows ?? [];
   if (windows.length === 0) return { open: true, window: null };
-  const timeZone = policy.timezone || 'UTC';
-  const local = localTimeParts(now, timeZone);
+  const defaultTimeZone = policy.timezone || 'UTC';
+  const local = localTimeParts(now, defaultTimeZone);
   const dateWindows = windows.filter((window) => Array.isArray(window.dates));
-  for (const window of dateWindows) {
-    if (!window.dates.includes(local.date)) continue;
+  const inWindow = (minutes, window) => {
     const start = minutesOfDay(window.start);
     const end = minutesOfDay(window.end);
-    if (local.minutes >= start && local.minutes < end)
-      return { open: true, window: window.name, local };
+    if (start === end) return false;
+    if (start < end) return minutes >= start && minutes < end;
+    return minutes >= start || minutes < end;
+  };
+  const windowMatches = (window, { checkDate = false } = {}) => {
+    const timeZone = window.timezone || defaultTimeZone;
+    const current = localTimeParts(now, timeZone);
+    const previous = localTimeParts(new Date(now.getTime() - 86_400_000), timeZone);
+    const start = minutesOfDay(window.start);
+    const end = minutesOfDay(window.end);
+    const afterMidnight = start > end && current.minutes < end;
+    const activeLocal = afterMidnight ? previous : current;
+    if (checkDate) {
+      if (!window.dates?.includes(activeLocal.date)) return false;
+    } else if (!(window.days ?? []).includes(activeLocal.day)) {
+      return false;
+    }
+    if (!inWindow(current.minutes, window)) return false;
+    return { open: true, window: window.name, local: current };
+  };
+  const relevantDateWindows = dateWindows.filter((window) => {
+    const timeZone = window.timezone || defaultTimeZone;
+    const current = localTimeParts(now, timeZone);
+    const previous = localTimeParts(new Date(now.getTime() - 86_400_000), timeZone);
+    const start = minutesOfDay(window.start);
+    const end = minutesOfDay(window.end);
+    const afterMidnight = start > end && current.minutes < end;
+    return window.dates.includes((afterMidnight ? previous : current).date);
+  });
+  if (relevantDateWindows.length > 0) {
+    for (const window of relevantDateWindows) {
+      const match = windowMatches(window, { checkDate: true });
+      if (match) return match;
+    }
+    return { open: false, window: null, local };
   }
   for (const window of windows) {
     if (Array.isArray(window.dates)) continue;
-    if (!(window.days ?? []).includes(local.day)) continue;
-    const start = minutesOfDay(window.start);
-    const end = minutesOfDay(window.end);
-    if (local.minutes >= start && local.minutes < end)
-      return { open: true, window: window.name, local };
+    const match = windowMatches(window);
+    if (match) return match;
   }
   return { open: false, window: null, local };
 }
@@ -315,12 +376,21 @@ export function typeMatches(labels, policy) {
 
 export function parseLeaseMarkers(notes, now = new Date()) {
   const active = [];
+  const ended = new Set();
   for (const note of notes ?? []) {
+    if (note?.trusted !== true) continue;
+    const endedMatch = String(note.body ?? '').match(
+      /^\s*<!--\s*bmad-glab:lease-ended\s+id=([^\s]+)/,
+    );
+    if (endedMatch) ended.add(endedMatch[1]);
+  }
+  for (const note of notes ?? []) {
+    if (note?.trusted !== true) continue;
     const body = String(note.body ?? '');
     const match = body.match(
-      /<!--\s*bmad-glab:lease\s+id=([^\s]+)\s+actor=([^\s]+)\s+expires=([^\s]+)\s*-->/,
+      /^\s*<!--\s*bmad-glab:lease\s+id=([^\s]+)\s+actor=([^\s]+)\s+expires=([^\s]+)\s*-->/,
     );
-    if (!match) continue;
+    if (!match || ended.has(match[1])) continue;
     const expires = new Date(match[3]);
     if (Number.isNaN(expires.getTime())) continue;
     if (expires.getTime() > now.getTime()) {
@@ -335,14 +405,23 @@ export function parseLeaseMarkers(notes, now = new Date()) {
   return active;
 }
 
+export function isActiveLeaseOwner(notes, leaseId, now = new Date()) {
+  const active = parseLeaseMarkers(notes, now);
+  return active.length === 1 && active[0].id === leaseId;
+}
+
+export function leaseCanBeReleased(notes, leaseId, now = new Date()) {
+  const active = parseLeaseMarkers(notes, now);
+  return !active.some((lease) => lease.id !== leaseId);
+}
+
 export function leaseMarker({ id, actor, expiresAt }) {
   return `<!-- bmad-glab:lease id=${id} actor=${actor} expires=${expiresAt} -->`;
 }
 
 export function failureMarker({ kind, attempt = 1, message = '' }) {
-  const safe = String(message ?? '')
+  const safe = sanitizeSingleLine(message, process.env, 300)
     .replaceAll('-->', '--&gt;')
-    .replace(/\s+/g, ' ')
     .slice(0, 300);
   return `<!-- bmad-glab:failed kind=${kind} attempt=${attempt} message=${safe} -->`;
 }

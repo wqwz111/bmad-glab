@@ -2,7 +2,41 @@ import { spawn } from 'node:child_process';
 import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import path from 'node:path';
 
-const MAX_CAPTURE = 512 * 1024;
+const MAX_CAPTURE = 4 * 1024 * 1024;
+const SAFE_CHILD_ENV_KEYS = [
+  'PATH',
+  'HOME',
+  'USER',
+  'LOGNAME',
+  'TMPDIR',
+  'TMP',
+  'TEMP',
+  'LANG',
+  'LC_ALL',
+  'LC_CTYPE',
+  'TERM',
+  'CI',
+  'NO_COLOR',
+  'UV_CACHE_DIR',
+  'UV_PYTHON_INSTALL_DIR',
+  'UV_TOOL_DIR',
+  'SSH_AUTH_SOCK',
+  'GIT_SSH_COMMAND',
+  'GIT_CONFIG_GLOBAL',
+  'GIT_CONFIG_SYSTEM',
+  'XDG_CONFIG_HOME',
+  'XDG_CACHE_HOME',
+  'SSL_CERT_FILE',
+  'SSL_CERT_DIR',
+  'HTTP_PROXY',
+  'HTTPS_PROXY',
+  'NO_PROXY',
+  'http_proxy',
+  'https_proxy',
+  'no_proxy',
+  'CI_SERVER_TLS_CA_FILE',
+  'FAKE_GLAB_STATE',
+];
 const SECRET_KEY_RE = /(?:TOKEN|SECRET|PASSWORD|PASSPHRASE|CREDENTIAL|PAT|_KEY$|^KEY$|API_KEY$)/i;
 const ALLOWED_ARTIFACT_ROOTS = new Set([
   '_bmad-output',
@@ -162,6 +196,12 @@ function splitKey(key) {
 function parseTomlValue(raw) {
   const value = raw.trim();
   if (value === '') return '';
+  if (value.startsWith('"""') && value.endsWith('"""')) {
+    return value.slice(3, -3).replace(/^\r?\n/, '');
+  }
+  if (value.startsWith("'''") && value.endsWith("'''")) {
+    return value.slice(3, -3).replace(/^\r?\n/, '');
+  }
   if (value.startsWith('"')) return JSON.parse(value);
   if (value.startsWith("'")) {
     if (!value.endsWith("'"))
@@ -241,6 +281,23 @@ export function parseToml(source) {
     if (equalAt < 0) throw new CliError(`invalid TOML line: ${stripped}`, { code: 'toml_invalid' });
     const key = splitKey(stripped.slice(0, equalAt));
     let rawValue = stripped.slice(equalAt + 1).trim();
+    if (rawValue.startsWith('"""') || rawValue.startsWith("'''")) {
+      const delimiter = rawValue.slice(0, 3);
+      while (rawValue.indexOf(delimiter, 3) < 0 && index + 1 < lines.length) {
+        index += 1;
+        rawValue += `\n${lines[index]}`;
+      }
+      if (rawValue.indexOf(delimiter, 3) < 0) {
+        throw new CliError('unterminated TOML multiline string', { code: 'toml_invalid' });
+      }
+      let cursor = current;
+      for (const part of key.slice(0, -1)) {
+        cursor[part] ??= {};
+        cursor = cursor[part];
+      }
+      cursor[key.at(-1)] = parseTomlValue(rawValue);
+      continue;
+    }
     let balance = bracketBalance(rawValue);
     while ((balance.square > 0 || balance.curly > 0 || balance.quote) && index + 1 < lines.length) {
       index += 1;
@@ -257,10 +314,18 @@ export function parseToml(source) {
   return root;
 }
 
+export function safeChildEnv(sourceEnv = process.env, extra = {}) {
+  const env = {};
+  for (const key of SAFE_CHILD_ENV_KEYS) {
+    if (sourceEnv?.[key] !== undefined) env[key] = sourceEnv[key];
+  }
+  return { ...env, ...extra };
+}
+
 export function runSubprocess(
   command,
   args,
-  { cwd = process.cwd(), env = process.env, input, timeoutMs = 120_000 } = {},
+  { cwd = process.cwd(), env = safeChildEnv(process.env), input, timeoutMs = 120_000 } = {},
 ) {
   return new Promise((resolveProcess) => {
     let child;
@@ -269,6 +334,7 @@ export function runSubprocess(
         cwd,
         env,
         stdio: ['pipe', 'pipe', 'pipe'],
+        detached: process.platform !== 'win32',
       });
     } catch (error) {
       resolveProcess({ status: null, signal: null, stdout: '', stderr: '', error });
@@ -278,31 +344,48 @@ export function runSubprocess(
     let stderr = '';
     let settled = false;
     let timedOut = false;
+    let overflow = false;
     const finish = (status, signal, error) => {
       if (settled) return;
       settled = true;
       clearTimeout(timer);
+      const finalError = timedOut
+        ? new CliError(`command timed out after ${timeoutMs}ms`, { code: 'timeout' })
+        : overflow
+          ? new CliError(`command output exceeded ${MAX_CAPTURE} bytes`, {
+              code: 'output_limit',
+            })
+          : error;
       resolveProcess({
-        status,
+        status: finalError ? (status === 0 ? 1 : status) : status,
         signal,
         stdout,
         stderr,
-        error: timedOut
-          ? new CliError(`command timed out after ${timeoutMs}ms`, { code: 'timeout' })
-          : error,
+        error: finalError,
       });
     };
     child.stdout.on('data', (chunk) => {
+      if (stdout.length + chunk.length > MAX_CAPTURE) overflow = true;
       stdout = (stdout + chunk).slice(-MAX_CAPTURE);
     });
     child.stderr.on('data', (chunk) => {
+      if (stderr.length + chunk.length > MAX_CAPTURE) overflow = true;
       stderr = (stderr + chunk).slice(-MAX_CAPTURE);
     });
     child.once('error', (error) => finish(null, null, error));
     child.once('close', (code, signal) => finish(code, signal, null));
+    child.stdin.on('error', () => {});
     const timer = setTimeout(() => {
       timedOut = true;
-      child.kill('SIGKILL');
+      if (process.platform !== 'win32') {
+        try {
+          process.kill(-child.pid, 'SIGKILL');
+        } catch {
+          child.kill('SIGKILL');
+        }
+      } else {
+        child.kill('SIGKILL');
+      }
     }, timeoutMs);
     if (input !== undefined) child.stdin.end(input);
     else child.stdin.end();
@@ -316,9 +399,13 @@ function commandError(result, command, env) {
 }
 
 export async function runGit(args, { cwd = process.cwd(), env = process.env } = {}) {
-  const result = await runSubprocess('git', args, { cwd, env });
+  const scopedEnv = safeChildEnv(env);
+  const result = await runSubprocess('git', args, { cwd, env: scopedEnv });
   if (result.status !== 0) {
-    throw new CliError(commandError(result, 'git', env), { code: 'git_failed', details: { args } });
+    throw new CliError(commandError(result, 'git', scopedEnv), {
+      code: 'git_failed',
+      details: { args },
+    });
   }
   return result.stdout.trim();
 }
@@ -519,8 +606,36 @@ export function resolveTicketFilePath(outputFolder, row) {
   );
 }
 
+export function statusTickets(status) {
+  return [
+    ...(Array.isArray(status?.tickets) ? status.tickets : []),
+    ...(Array.isArray(status?.backlog?.tickets) ? status.backlog.tickets : []),
+  ];
+}
+
 function readTomlIfExists(filePath) {
   return existsSync(filePath) ? parseToml(readFileSync(filePath, 'utf8')) : {};
+}
+
+function mergeConfigLayers(...layers) {
+  const result = {};
+  for (const layer of layers) {
+    for (const [key, value] of Object.entries(layer ?? {})) {
+      if (
+        value &&
+        typeof value === 'object' &&
+        !Array.isArray(value) &&
+        result[key] &&
+        typeof result[key] === 'object' &&
+        !Array.isArray(result[key])
+      ) {
+        result[key] = mergeConfigLayers(result[key], value);
+      } else {
+        result[key] = value;
+      }
+    }
+  }
+  return result;
 }
 
 export async function resolveCodeProject({ cwd = process.cwd(), env = process.env } = {}) {
@@ -546,8 +661,11 @@ export async function resolveRepositoryContext({
   if (!root || !existsSync(path.join(root, '_bmad'))) {
     throw new CliError('BMAD project root not found', { code: 'bmad_missing', exitCode: 2 });
   }
-  const config = readTomlIfExists(path.join(root, '_bmad/config.toml'));
-  const customConfig = readTomlIfExists(path.join(root, '_bmad/custom/config.toml'));
+  const config = mergeConfigLayers(
+    readTomlIfExists(path.join(root, '_bmad/config.toml')),
+    readTomlIfExists(path.join(root, '_bmad/custom/config.toml')),
+    readTomlIfExists(path.join(root, '_bmad/custom/config.user.toml')),
+  );
   const storeConfigPath = path.join(root, '_bmad/custom/ticketing-store-config.toml');
   const storeConfig = readTomlIfExists(storeConfigPath);
   const store = storeConfig.tickets?.store ?? '';
@@ -572,13 +690,11 @@ export async function resolveRepositoryContext({
     });
   }
   const outputFolder = resolvePlaceholders(
-    config.core?.output_folder ?? customConfig.core?.output_folder ?? '{project-root}/_bmad-output',
+    config.core?.output_folder ?? '{project-root}/_bmad-output',
     root,
   );
   const worktreeRoot = resolvePlaceholders(
-    config.modules?.['bmad-glab']?.worktree_root ??
-      customConfig.modules?.['bmad-glab']?.worktree_root ??
-      '{project-root}/../{directory_name}-worktrees',
+    config.modules?.['bmad-glab']?.worktree_root ?? '{project-root}/../{directory_name}-worktrees',
     root,
   );
   const teaArtifacts = resolvePlaceholders(
@@ -611,25 +727,7 @@ export async function resolveRepositoryContext({
 }
 
 function scopedGlabEnv(project, tokenKind, env) {
-  const result = { ...env };
-  for (const key of [
-    'GLAB_TOKEN',
-    'CI_JOB_TOKEN',
-    'GH_TOKEN',
-    'GITHUB_TOKEN',
-    'BMAD_GITLAB_ISSUE_TOKEN',
-    'BMAD_GITLAB_CODE_TOKEN',
-    'BMAD_GITLAB_SYNC_TOKEN',
-    'TICKET_ISSUE_TOKEN',
-    'DEEPSEEK_API_KEY',
-    'TRIAGE_API_KEY',
-    'EXTERNAL_FEEDBACK_API_KEY',
-    'OPENAI_API_KEY',
-    'ANTHROPIC_API_KEY',
-    'GEMINI_API_KEY',
-  ]) {
-    delete result[key];
-  }
+  const result = safeChildEnv(env);
   let token = '';
   if (tokenKind === 'issue') token = env.BMAD_GITLAB_ISSUE_TOKEN || env.TICKET_ISSUE_TOKEN || '';
   else if (tokenKind === 'sync') token = env.BMAD_GITLAB_SYNC_TOKEN || '';
@@ -653,6 +751,19 @@ export async function glabApi(
     raw = false,
   } = {},
 ) {
+  if (
+    tokenKind === 'issue' &&
+    env.CI &&
+    env.CI_PROJECT_PATH &&
+    project &&
+    project.pathWithNamespace.toLowerCase() !== String(env.CI_PROJECT_PATH).toLowerCase() &&
+    !env.BMAD_GITLAB_ISSUE_TOKEN
+  ) {
+    throw new CliError('cross-project CI issue operations require BMAD_GITLAB_ISSUE_TOKEN', {
+      code: 'issue_token_required',
+      exitCode: 2,
+    });
+  }
   const normalized = endpoint.startsWith('/') ? endpoint : `/${endpoint}`;
   const args = ['api', '--method', method.toUpperCase(), normalized];
   let input;
@@ -666,11 +777,11 @@ export async function glabApi(
     input,
     timeoutMs,
   });
-  if (result.status !== 0) {
+  if (result.error || result.status !== 0) {
     const message = commandError(result, 'glab api', env);
     const exitCode = /403|404|forbidden|not found/i.test(message) ? 2 : 1;
     throw new CliError(message, {
-      code: 'glab_api_failed',
+      code: result.error?.code === 'output_limit' ? 'glab_output_limit' : 'glab_api_failed',
       exitCode,
       details: { method: method.toUpperCase(), endpoint: normalized },
     });
@@ -687,6 +798,26 @@ export async function glabApi(
   }
 }
 
+async function glabApiPages(endpoint, options = {}) {
+  const question = endpoint.indexOf('?');
+  const pathPart = question >= 0 ? endpoint.slice(0, question) : endpoint;
+  const baseQuery = question >= 0 ? endpoint.slice(question + 1) : '';
+  const collected = [];
+  for (let page = 1; page <= 100; page += 1) {
+    const params = new URLSearchParams(baseQuery);
+    params.set('per_page', '100');
+    params.set('page', String(page));
+    const data = await glabApi(`${pathPart}?${params}`, options);
+    if (!Array.isArray(data)) return data;
+    collected.push(...data);
+    if (data.length < 100) return collected;
+  }
+  throw new CliError('GitLab pagination exceeded 100 pages', {
+    code: 'pagination_limit',
+    exitCode: 2,
+  });
+}
+
 export async function getIssue(project, iid, options = {}) {
   return glabApi(`/projects/${project.encodedPath}/issues/${iid}`, {
     ...options,
@@ -700,7 +831,7 @@ export async function listIssues(project, query = {}, options = {}) {
   if (query.labels) params.set('labels', query.labels);
   if (query.milestone) params.set('milestone', query.milestone);
   if (query.search) params.set('search', query.search);
-  return glabApi(`/projects/${project.encodedPath}/issues?${params}`, {
+  return glabApiPages(`/projects/${project.encodedPath}/issues?${params}`, {
     ...options,
     project,
     tokenKind: 'issue',
@@ -728,7 +859,7 @@ export async function updateIssue(project, iid, payload, options = {}) {
 }
 
 export async function listIssueNotes(project, iid, options = {}) {
-  return glabApi(`/projects/${project.encodedPath}/issues/${iid}/notes?sort=asc&per_page=100`, {
+  return glabApiPages(`/projects/${project.encodedPath}/issues/${iid}/notes?sort=asc`, {
     ...options,
     project,
     tokenKind: 'issue',
@@ -746,7 +877,7 @@ export async function addIssueNote(project, iid, body, options = {}) {
 }
 
 export async function listIssueLinks(project, iid, options = {}) {
-  return glabApi(`/projects/${project.encodedPath}/issues/${iid}/links`, {
+  return glabApiPages(`/projects/${project.encodedPath}/issues/${iid}/links`, {
     ...options,
     project,
     tokenKind: 'issue',
@@ -764,11 +895,22 @@ export async function createIssueLink(
   if (!['relates_to', 'blocks', 'is_blocked_by'].includes(linkType)) {
     throw new CliError(`unsupported issue link type: ${linkType}`, { code: 'link_type_invalid' });
   }
+  const targetProjectInfo = await glabApi(`/projects/${targetProject.encodedPath}`, {
+    ...options,
+    project: targetProject,
+    tokenKind: 'issue',
+  });
+  if (!Number.isInteger(Number(targetProjectInfo?.id))) {
+    throw new CliError('target GitLab project has no numeric ID', {
+      code: 'project_id_missing',
+      exitCode: 2,
+    });
+  }
   return glabApi(`/projects/${project.encodedPath}/issues/${iid}/links`, {
     ...options,
     method: 'POST',
     data: {
-      target_project_id: targetProject.encodedPath,
+      target_project_id: Number(targetProjectInfo.id),
       target_issue_iid: Number(targetIid),
       link_type: linkType,
     },
@@ -778,7 +920,7 @@ export async function createIssueLink(
 }
 
 export async function listMilestones(project, options = {}) {
-  return glabApi(`/projects/${project.encodedPath}/milestones?state=all&per_page=100`, {
+  return glabApiPages(`/projects/${project.encodedPath}/milestones?state=all`, {
     ...options,
     project,
     tokenKind: 'issue',
@@ -800,7 +942,7 @@ export async function ensureMilestone(project, title, description = '', options 
 }
 
 export async function listClosedByMergeRequests(project, iid, options = {}) {
-  return glabApi(`/projects/${project.encodedPath}/issues/${iid}/closed_by`, {
+  return glabApiPages(`/projects/${project.encodedPath}/issues/${iid}/closed_by`, {
     ...options,
     project,
     tokenKind: 'issue',
@@ -815,11 +957,36 @@ export async function getMergeRequest(project, iid, options = {}) {
   });
 }
 
+export async function getMergeRequestChanges(project, iid, options = {}) {
+  let payload;
+  try {
+    payload = await glabApi(`/projects/${project.encodedPath}/merge_requests/${iid}/changes`, {
+      ...options,
+      project,
+      tokenKind: 'code',
+    });
+  } catch {
+    payload = await glabApiPages(`/projects/${project.encodedPath}/merge_requests/${iid}/diffs`, {
+      ...options,
+      project,
+      tokenKind: 'code',
+    });
+  }
+  const changes = Array.isArray(payload)
+    ? payload
+    : Array.isArray(payload?.changes)
+      ? payload.changes
+      : [];
+  return [
+    ...new Set(changes.map((change) => change.new_path || change.old_path || '').filter(Boolean)),
+  ];
+}
+
 export async function listMergeRequests(project, query = {}, options = {}) {
   const params = new URLSearchParams({ per_page: '100', scope: 'all' });
   if (query.sourceBranch) params.set('source_branch', query.sourceBranch);
   if (query.state) params.set('state', query.state);
-  return glabApi(`/projects/${project.encodedPath}/merge_requests?${params}`, {
+  return glabApiPages(`/projects/${project.encodedPath}/merge_requests?${params}`, {
     ...options,
     project,
     tokenKind: 'code',
@@ -858,7 +1025,7 @@ export async function mergeMergeRequest(project, iid, sha, options = {}) {
 
 export async function listPipelines(project, sha, options = {}) {
   const params = new URLSearchParams({ sha, per_page: '20', order_by: 'id', sort: 'desc' });
-  return glabApi(`/projects/${project.encodedPath}/pipelines?${params}`, {
+  return glabApiPages(`/projects/${project.encodedPath}/pipelines?${params}`, {
     ...options,
     project,
     tokenKind: 'code',
@@ -866,18 +1033,14 @@ export async function listPipelines(project, sha, options = {}) {
 }
 
 export async function listPipelineJobs(project, pipelineId, options = {}) {
-  return glabApi(
-    '/projects/' +
-      project.encodedPath +
-      '/pipelines/' +
-      pipelineId +
-      '/jobs?per_page=100&include_retried=true',
+  return glabApiPages(
+    `/projects/${project.encodedPath}/pipelines/${pipelineId}/jobs?include_retried=true`,
     { ...options, project, tokenKind: 'code' },
   );
 }
 
 export async function listPipelineBridges(project, pipelineId, options = {}) {
-  return glabApi(`/projects/${project.encodedPath}/pipelines/${pipelineId}/bridges?per_page=100`, {
+  return glabApiPages(`/projects/${project.encodedPath}/pipelines/${pipelineId}/bridges`, {
     ...options,
     project,
     tokenKind: 'code',
@@ -893,12 +1056,12 @@ export function mapAccessLevel(accessLevel) {
   return 'none';
 }
 
-export async function getAuthorRole(project, userId, options = {}) {
+export async function getAuthorRole(project, userId, { tokenKind = 'issue', ...options } = {}) {
   let projectMember = null;
   try {
     projectMember = await glabApi(
       `/projects/${project.encodedPath}/members/all/${Number(userId)}`,
-      { ...options, project, tokenKind: 'issue' },
+      { ...options, project, tokenKind },
     );
   } catch (error) {
     if (!/404|not found/i.test(error.message)) throw error;
@@ -912,7 +1075,7 @@ export async function getAuthorRole(project, userId, options = {}) {
   const projectInfo = await glabApi(`/projects/${project.encodedPath}`, {
     ...options,
     project,
-    tokenKind: 'issue',
+    tokenKind,
   });
   const groupId = projectInfo?.namespace?.id;
   if (groupId) {
@@ -920,7 +1083,7 @@ export async function getAuthorRole(project, userId, options = {}) {
       const groupMember = await glabApi(`/groups/${groupId}/members/all/${Number(userId)}`, {
         ...options,
         project,
-        tokenKind: 'issue',
+        tokenKind,
       });
       if (groupMember?.access_level) {
         return {
@@ -933,6 +1096,33 @@ export async function getAuthorRole(project, userId, options = {}) {
     }
   }
   return { role: 'none', access_level: 0 };
+}
+
+export async function annotateIssueNotes(
+  project,
+  notes,
+  allowedRoles,
+  { roleCache = new Map(), ...options } = {},
+) {
+  const annotated = [];
+  for (const note of notes ?? []) {
+    const authorId = note.author?.id;
+    let role = 'none';
+    if (authorId) {
+      if (!roleCache.has(authorId)) {
+        const result = await getAuthorRole(project, authorId, options);
+        roleCache.set(authorId, result.role);
+      }
+      role = roleCache.get(authorId);
+    }
+    annotated.push({
+      ...note,
+      author: note.author ?? { username: 'unknown' },
+      author_role: role,
+      trusted: allowedRoles.has(role),
+    });
+  }
+  return annotated;
 }
 
 export const DEFAULT_STATUS_LABELS = Object.freeze({
@@ -958,25 +1148,22 @@ export function statusLabelMutation(currentLabels, desired, statusLabels = DEFAU
   if (!['backlog', 'in-progress', 'review', 'done', 'dropped'].includes(desired)) {
     throw new CliError(`unsupported status: ${desired}`, { code: 'status_invalid' });
   }
-  const current = new Set(currentLabels ?? []);
-  for (const label of [
-    statusLabels.backlog,
-    statusLabels['in-progress'],
-    statusLabels.review,
-    statusLabels.dropped,
-  ]) {
-    current.delete(label);
-  }
+  const statusValues = new Set(
+    Object.values(statusLabels).map((label) => String(label).toLowerCase()),
+  );
+  const current = (currentLabels ?? []).filter(
+    (label) => !statusValues.has(String(label).toLowerCase()),
+  );
   let stateEvent = null;
   if (desired === 'dropped') {
-    current.add(statusLabels.dropped);
+    current.push(statusLabels.dropped);
     stateEvent = 'close';
   } else if (desired === 'done') stateEvent = 'close';
   else {
-    current.add(statusLabels[desired]);
+    current.push(statusLabels[desired]);
     stateEvent = 'reopen';
   }
-  return { labels: [...current], state_event: stateEvent };
+  return { labels: [...new Set(current)], state_event: stateEvent };
 }
 
 function normalizeJobs(jobs, bridges = []) {
@@ -997,12 +1184,12 @@ export function evaluateMrPipeline(mr, jobs = [], bridges = [], { timedOut = fal
     return { state: 'timeout', pipeline_id: mr?.head_pipeline?.id ?? null, failed_jobs: [] };
   const pipeline = mr?.head_pipeline ?? null;
   const normalized = normalizeJobs(jobs, bridges);
-  if (!pipeline || normalized.length === 0) {
+  if (!pipeline) {
     return {
       state: 'no-checks',
       pipeline_id: pipeline?.id ?? null,
       failed_jobs: [],
-      reason: pipeline ? 'no_jobs' : 'no_pipeline',
+      reason: 'no_pipeline',
     };
   }
   const failedStatuses = new Set(['failed', 'canceled', 'cancelled', 'timed_out']);
@@ -1017,13 +1204,19 @@ export function evaluateMrPipeline(mr, jobs = [], bridges = [], { timedOut = fal
     'canceling',
     'cancelling',
   ]);
-  const failed = normalized.filter((job) => failedStatuses.has(job.status));
-  if (failed.length > 0) {
+  const pipelineStatus = String(pipeline.status ?? '').toLowerCase();
+  const failed = normalized.filter((job) => failedStatuses.has(job.status) && !job.allow_failure);
+  if (failedStatuses.has(pipelineStatus) || failed.length > 0) {
+    const failureJobs =
+      failed.length > 0 ? failed : normalized.filter((job) => failedStatuses.has(job.status));
     return {
-      state: failed.some((job) => job.status === 'timed_out') ? 'timeout' : 'failed',
+      state:
+        pipelineStatus === 'timed_out' || failureJobs.some((job) => job.status === 'timed_out')
+          ? 'timeout'
+          : 'failed',
       pipeline_id: pipeline.id,
       pipeline_status: pipeline.status,
-      failed_jobs: failed.slice(0, 20),
+      failed_jobs: failureJobs.slice(0, 20),
     };
   }
   const pending = normalized.filter((job) => pendingStatuses.has(job.status) && !job.allow_failure);
@@ -1036,8 +1229,25 @@ export function evaluateMrPipeline(mr, jobs = [], bridges = [], { timedOut = fal
       failed_jobs: [],
     };
   }
-  const success = normalized.filter((job) => job.status === 'success');
-  if (success.length > 0 || String(pipeline.status).toLowerCase() === 'success') {
+  if (normalized.length === 0) {
+    return {
+      state: 'no-checks',
+      pipeline_id: pipeline.id,
+      pipeline_status: pipeline.status,
+      failed_jobs: [],
+      reason: 'no_jobs',
+    };
+  }
+  const successfulJobs = normalized.filter((job) => job.status === 'success');
+  const nonBlockingJobs = normalized.filter(
+    (job) => job.status === 'skipped' || (job.status === 'failed' && job.allow_failure),
+  );
+  if (
+    successfulJobs.length > 0 ||
+    (pipelineStatus === 'success' &&
+      nonBlockingJobs.length > 0 &&
+      nonBlockingJobs.some((job) => job.status !== 'skipped'))
+  ) {
     return {
       state: 'green',
       pipeline_id: pipeline.id,
@@ -1057,7 +1267,13 @@ export function evaluateMrPipeline(mr, jobs = [], bridges = [], { timedOut = fal
 export async function checkMergeRequestCi(
   codeProject,
   mrIid,
-  { env = process.env, cwd = process.cwd(), waitSeconds = 0, pollMs = 2000 } = {},
+  {
+    env = process.env,
+    cwd = process.cwd(),
+    waitSeconds = 0,
+    pollMs = 2000,
+    expectedHead = '',
+  } = {},
 ) {
   if (!Number.isFinite(waitSeconds) || waitSeconds < 0 || waitSeconds > 60) {
     throw new CliError('waitSeconds must be between 0 and 60', { code: 'argument_invalid' });
@@ -1066,14 +1282,25 @@ export async function checkMergeRequestCi(
   let last = null;
   while (true) {
     const mr = await getMergeRequest(codeProject, mrIid, { env, cwd });
-    const pipeline = mr.head_pipeline;
+    if (expectedHead && mr?.sha !== expectedHead) {
+      throw new CliError('MR head SHA does not match the expected head', {
+        code: 'mr_head_mismatch',
+        exitCode: 2,
+        details: { expected: expectedHead, actual: mr?.sha ?? null },
+      });
+    }
+    let pipeline = mr.head_pipeline;
+    if (!pipeline && mr.sha) {
+      const pipelines = await listPipelines(codeProject, mr.sha, { env, cwd });
+      pipeline = Array.isArray(pipelines) ? pipelines[0] : null;
+    }
     if (!pipeline) last = evaluateMrPipeline(mr, [], []);
     else {
       const [jobs, bridges] = await Promise.all([
         listPipelineJobs(codeProject, pipeline.id, { env, cwd }),
-        listPipelineBridges(codeProject, pipeline.id, { env, cwd }).catch(() => []),
+        listPipelineBridges(codeProject, pipeline.id, { env, cwd }),
       ]);
-      last = evaluateMrPipeline(mr, jobs, bridges);
+      last = evaluateMrPipeline({ ...mr, head_pipeline: pipeline }, jobs, bridges);
     }
     if (last.state !== 'pending' || Date.now() >= deadline) break;
     await new Promise((resolveWait) =>
@@ -1103,30 +1330,27 @@ export async function verifyMergedMrProof({
     project: codeProject,
     tokenKind: 'code',
   });
-  const closedBy = await listClosedByMergeRequests(issueProject, issueIid, { env, cwd });
-  for (const candidate of closedBy ?? []) {
-    if (candidate.state !== 'merged' || !candidate.merged_at) continue;
+  const proofFor = (detail) => {
+    if (detail.state !== 'merged' || !detail.merged_at) return null;
+    if (!detail.source_project_id || !detail.target_project_id) return null;
+    if (Number(detail.source_project_id) !== Number(detail.target_project_id)) return null;
+    if (Number(detail.target_project_id) !== Number(codeInfo.id)) return null;
+    if (detail.target_branch !== codeInfo.default_branch) return null;
+    if (!String(detail.source_branch ?? '').startsWith('story/')) return null;
+    const closedAt = Date.parse(String(issue.closed_at ?? ''));
+    const mergedAt = Date.parse(String(detail.merged_at ?? ''));
     if (
-      candidate.source_project_id &&
-      candidate.target_project_id &&
-      candidate.source_project_id !== candidate.target_project_id
-    )
-      continue;
-    const detail = await getMergeRequest(codeProject, candidate.iid, { env, cwd });
-    if (detail.state !== 'merged' || !detail.merged_at) continue;
-    if (
-      detail.source_project_id &&
-      detail.target_project_id &&
-      detail.source_project_id !== detail.target_project_id
-    )
-      continue;
-    if (detail.target_branch !== codeInfo.default_branch) continue;
-    if (!String(detail.source_branch ?? '').startsWith('story/')) continue;
+      Number.isFinite(closedAt) &&
+      Number.isFinite(mergedAt) &&
+      Math.abs(closedAt - mergedAt) > 5 * 60_000
+    ) {
+      return null;
+    }
     const closing = parseClosingReferences(detail.description, codeProject, {
       ...issueProject,
       issueIid,
     });
-    if (!closing.matchesExpected) continue;
+    if (!closing.matchesExpected) return null;
     return {
       verified: true,
       mr_iid: detail.iid,
@@ -1135,6 +1359,32 @@ export async function verifyMergedMrProof({
       head_sha: detail.sha || detail.merge_commit_sha || '',
       target_branch: detail.target_branch,
     };
+  };
+  const seen = new Set();
+  let closedBy = [];
+  try {
+    closedBy = await listClosedByMergeRequests(issueProject, issueIid, { env, cwd });
+  } catch {
+    closedBy = [];
+  }
+  for (const candidate of closedBy) {
+    if (!candidate?.iid || seen.has(Number(candidate.iid))) continue;
+    seen.add(Number(candidate.iid));
+    if (candidate.state !== 'merged' || !candidate.merged_at) continue;
+    let detail;
+    try {
+      detail = await getMergeRequest(codeProject, candidate.iid, { env, cwd });
+    } catch {
+      continue;
+    }
+    const proof = proofFor(detail);
+    if (proof) return proof;
+  }
+  const merged = await listMergeRequests(codeProject, { state: 'merged' }, { env, cwd });
+  for (const detail of merged) {
+    if (!detail?.iid || seen.has(Number(detail.iid))) continue;
+    const proof = proofFor(detail);
+    if (proof) return proof;
   }
   return { verified: false, reason: 'no_merged_closing_mr' };
 }
@@ -1213,7 +1463,11 @@ export function writeJson(stream, value) {
 export async function runCliMain(main, argv = process.argv.slice(2)) {
   try {
     const result = await main(argv);
-    const exitCode = Number.isInteger(result?.exitCode) ? result.exitCode : 0;
+    const exitCode = Number.isInteger(result?.exitCode)
+      ? result.exitCode
+      : result?.ok === false
+        ? 1
+        : 0;
     const output = result && typeof result === 'object' ? { ...result } : result;
     if (output && typeof output === 'object') delete output.exitCode;
     writeJson(process.stdout, output);

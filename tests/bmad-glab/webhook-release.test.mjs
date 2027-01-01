@@ -243,4 +243,49 @@ describe('Autopilot migration and legacy label controls', () => {
     expect(stage.status).toBe(2);
     expect(JSON.parse(stage.stdout).error).toBe('legacy_backfill_closed');
   });
+
+  it('writes strict-audit admission metadata when an explicit legacy backfill runs', () => {
+    const fixture = createTempProject();
+    const storyPath = path.join(
+      fixture.root,
+      '_bmad-output/initiative-demo/tickets/epic-demo/tickets/story-demo.md',
+    );
+    writeFileSync(
+      storyPath,
+      readFileSync(storyPath, 'utf8')
+        .replace(/^tracker_id:.*\n/m, '')
+        .replace(/^remote:.*\n/m, ''),
+    );
+    const policyPath = path.join(fixture.root, '_bmad/custom/glab-intake.toml');
+    writeFileSync(
+      policyPath,
+      readFileSync(policyPath, 'utf8').replace(
+        'legacy_backfill = "closed"',
+        'legacy_backfill = "open"',
+      ),
+    );
+    const backfill = spawnSync(
+      process.execPath,
+      [
+        AUTOPILOT,
+        'backfill-legacy-issues',
+        '--project-root',
+        fixture.root,
+        '--policy',
+        policyPath,
+        '--confirm',
+      ],
+      { cwd: fixture.root, env: cleanGlabEnv(fixture), encoding: 'utf8' },
+    );
+    expect(backfill.status, backfill.stderr || backfill.stdout).toBe(0);
+    const audit = spawnSync(
+      process.execPath,
+      [AUTOPILOT, 'audit', '--project-root', fixture.root, '--policy', policyPath, '--strict'],
+      { cwd: fixture.root, env: cleanGlabEnv(fixture), encoding: 'utf8' },
+    );
+    expect(audit.status, audit.stderr || audit.stdout).toBe(0);
+    const leaf = readFileSync(storyPath, 'utf8');
+    expect(leaf).toContain('origin: "legacy_backfill"');
+    expect(leaf).toMatch(/^admitted_from_hash: "sha256:[a-f0-9]{64}"$/m);
+  });
 });

@@ -35,7 +35,7 @@ GitLab 项目支持多级 namespace。项目身份统一为 `{host}/{group}/{...
 | 关闭引用 | `Closes #N` / `Closes owner/repo#N` | `Closes #N` / `Closes group/project#N`；主机不写入 closing keyword |
 | 合并前 HEAD 校验 | `--match-head-commit` | Merge API `sha` 参数；不匹配返回 409 |
 | CI 状态 | statusCheckRollup | MR pipeline + jobs/bridges 汇总为 `green/pending/failed/timeout/no-checks` |
-| CI 事件 | Actions events | MR pipeline、schedule、manual pipeline、trigger/webhook relay |
+| CI 事件 | Actions events | MR pipeline、schedule、manual/API/trigger pipeline、issue/note webhook relay |
 | 外部作者 | `author_association` | 查询项目与组 inheritance members，映射 owner/maintainer/developer/reporter/guest/none |
 | 令牌隔离 | job `permissions:` | 独立 CI 变量、`resource_group`、子进程环境白名单与 `env -i` 分析上下文 |
 
@@ -57,7 +57,7 @@ GitLab 项目支持多级 namespace。项目身份统一为 `{host}/{group}/{...
 
 `[tickets] repo` 是唯一 issue 源配置。留空时解析当前 `codeProject`；配置可为 `group/project`、`group/subgroup/project`、`host/group/subgroup/project` 或 URL。`issueProject` 承担 issue、label、milestone、note、link 与外部反馈；`codeProject` 承担分支、worktree、MR、pipeline 与 merge。
 
-跨项目同实例时，MR 描述使用 `Closes group/project#iid`；跨实例配置在创建 MR 前 fail-closed。MR 合并证明同时检查 `codeProject`、源项目非 fork、目标默认分支、MR 已合并、`GET /issues/:iid/closed_by` 或精确 closing reference 与 `issueProject` 匹配。
+跨项目同实例时，MR 描述使用 `Closes group/project#iid`；跨实例配置在创建 MR 前 fail-closed。MR 合并证明同时检查 `codeProject`、源项目非 fork、目标默认分支、MR 已合并、`GET /issues/:iid/closed_by` 或回退扫描 codeProject 已合并 MR 的精确 closing reference 与 `issueProject` 匹配。
 
 ## 密钥与执行隔离
 
@@ -77,6 +77,10 @@ GitLab CI 没有 GitHub Issues/comment 事件。交付使用三种入口：
 
 1. MR pipeline (`CI_PIPELINE_SOURCE == "merge_request_event"`) 运行 MR 状态与恢复检查；
 2. pipeline schedule 周期性执行 plan/consume/sync；
-3. manual/pipeline trigger 与可选 webhook relay 将 issue/note 最小事件变量送入代码项目 pipeline，代码侧再读取 live issue 校验身份。
+3. manual/API/pipeline trigger 与可选 webhook relay 将 issue/note 最小事件变量送入代码项目 pipeline，代码侧再读取 live issue 校验身份；MR 事件由 GitLab 原生 MR pipeline 处理。
 
-GitLab 模板通过 `rules` 和 `resource_group` 限制并发；镜像提交使用 `git push -o ci.skip`。CI 模板不修改或覆盖用户根 `.gitlab-ci.yml`，安装器在根文件缺失时创建 include，存在时报告 include 片段。
+GitLab 模板通过 `rules`、`resource_group` 与 240 分钟基础超时覆盖 implement/review 预算；MR 分支推送使用 `git push -o ci.skip`。Story Sync 在 CI 中仅提交报告的 `_bmad-output` 工单文件，并使用 `BMAD_GLAB_SYNC_TOKEN`（或 runner 既有认证）推送回代码项目。CI 模板不修改或覆盖用户根 `.gitlab-ci.yml`，安装器在根文件缺失时创建 include，存在时报告 include 片段。
+
+CI 的 handle/consume 会先将自动材料化的新工单提交到默认分支基线，确保后续 story worktree 能通过 `tickets.py find` 读取；自动合并成功后写回的 `tracker_status: done` 同样由 `commit-sync.sh` 提交推送。默认分支在运行期间前进时，sync 提交会 fetch 后 rebase，不覆盖并发变更。GitLab CI 的 token 推送使用 0600 临时 `GIT_ASKPASS` 或环境变量，不把 token 放入 `git` 命令行参数。
+
+Autopilot 在启动 Codex 之前校验 TEA 4.10.3 模块、`bmod-tea` 与四个必需 skill、artifact 根路径和真实路径 containment；缺失或版本错误不消耗模型调用。长链路在 implement、review、打开 MR 和 merge 前重新读取 lease，避免租约过期或另一 runner 接管后继续写入。

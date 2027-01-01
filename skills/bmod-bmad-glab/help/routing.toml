@@ -1,45 +1,102 @@
-[[rule]]
-pattern = "GitLab Issues store|连接 GitLab|初始化 GitLab"
-skill = "bmad-glab-story-init"
-reason = "Initialize the GitLab ticketing store and validate issue-first mappings."
+[module]
+role = "GitLab delivery loop around BMad's ticket tree: issue-first Intake, one worktree per story, one merge request per story, pipeline-aware review and status sync."
+not_for = "Planning, slicing, or publishing tickets (Sofia, bmad-agent-po), or building without GitLab (bmad-build)."
+docs_url = "https://github.com/wqwz111/bmad-glab"
+rules = [
+  "Needs Sofia's GitLab Issues store: Story Init sets it up and validates live issue mappings.",
+  "Story Build syncs first, claims the live issue, creates a story worktree, and enforces the fixed TEA 4.10.3 gate.",
+  "A ticket is done automatically only when a merged code-project MR on the default branch proves the issue close; manual closes require explicit acceptance.",
+  "Run Story Init, Story Sync, and Story Setup CI from the main checkout; run Story Review and Story Open MR from a story worktree.",
+  "Story Init installs and enables default Autopilot with auto_merge=false and external feedback disabled; existing policy and custom files are preserved.",
+  "Shared BMAD scenario guidance: consult bmad-glab-story-context references/bmad-scenarios.md; consult bmad-glab-autopilot references/autonomy-model.md for autonomous execution and human gates.",
+]
 
-[[rule]]
-pattern = "build story|构建工单|story worktree|MR"
-skill = "bmad-glab-story-build"
-reason = "Build a ready story in a worktree and deliver through a merge request."
+[[routes]]
+kind = "entry"
+when = "Validate issue-first GitLab mappings or initialize Sofia's GitLab Issues store"
+recommend = "bmad-glab-story-init"
+why = "Initializes the full GitLab store, rejects local-only tickets, and installs the default Autopilot integration."
 
-[[rule]]
-pattern = "merge request|MR check|pipeline status|CI 状态"
-skill = "bmad-glab-story-mr-check"
-reason = "Inspect the MR pipeline and report the five-state CI result."
+[[routes]]
+kind = "state"
+when = "A ticket is ready to start and the repository is connected to GitLab"
+recommend = "bmad-glab-story-build"
+alt = ["bmad-build"]
+why = "Claims the live issue, creates a story worktree, enforces TEA, and emits a structured handoff."
 
-[[rule]]
-pattern = "sync GitLab|同步状态|merged MR|worktree cleanup"
-skill = "bmad-glab-story-sync"
-reason = "Mirror GitLab issue lifecycle into the BMAD ticket tree."
+[[routes]]
+kind = "state"
+when = "A built story branch is ready to publish as a GitLab Merge Request"
+recommend = "bmad-glab-story-open-mr"
+why = "Pushes the branch with ci.skip, creates or updates the MR with an exact closing reference, and moves the issue to review."
 
-[[rule]]
-pattern = "sync content|同步正文|summary conflict"
-skill = "bmad-glab-story-sync-content"
-reason = "Safely sync local ticket content with conflict detection."
+[[routes]]
+kind = "intent"
+when = "Obtain a second-opinion code review on an open story MR"
+recommend = "bmad-glab-story-review"
+why = "Runs bmad-code-review, fixes confirmed issues, reruns TEA, commits, and updates MR evidence."
 
-[[rule]]
-pattern = "autopilot|intake|glab-intake|consume"
-skill = "bmad-glab-autopilot"
-reason = "Operate the unified issue-first Autopilot engine."
+[[routes]]
+kind = "state"
+when = "A story MR needs its current Pipeline status or bounded failure summary"
+recommend = "bmad-glab-story-mr-check"
+alt = ["bmad-glab-gitlab-ops"]
+why = "Returns green, pending, failed, timeout, or no-checks without treating no-checks as green."
 
-[[rule]]
-pattern = "feedback|外部反馈|issue template|accept-feedback"
-skill = "bmad-glab-feedback-intake"
-reason = "Manage external feedback proposals and explicit acceptance."
+[[routes]]
+kind = "state"
+when = "A story MR was merged or a GitLab issue was closed"
+recommend = "bmad-glab-story-sync"
+alt = ["bmad-glab-story-setup-ci"]
+why = "Requires merged-MR proof, mirrors tracker status to the ticket tree, commits only ticket files in CI, and cleans merged worktrees."
 
-[[rule]]
-pattern = "setup CI|GitLab CI|webhook|schedule"
-skill = "bmad-glab-story-setup-ci"
-reason = "Install GitLab CI templates and event trigger support."
+[[routes]]
+kind = "state"
+when = "A local ticket's title or description changed after its GitLab issue was published"
+recommend = "bmad-glab-story-sync-content"
+alt = ["bmad-glab-story-sync"]
+why = "Uses SHA-256 baselines, dry-run/check modes, write-before-reread conflict detection, and external-feedback isolation."
 
-[[rule]]
-pattern = "setup autopilot|install autopilot|disable autopilot"
-skill = "bmad-glab-story-setup-autopilot"
-reason = "Install, inspect, or disable default Autopilot integration."
+[[routes]]
+kind = "intent"
+when = "Resolve BMAD, worktree, TEA, issueProject, codeProject, or branch boundaries"
+recommend = "bmad-glab-story-context"
+why = "Provides shared repository and TEA path resolution without duplicating GitLab logic."
 
+[[routes]]
+kind = "intent"
+when = "An orchestrator needs an atomic GitLab issue, link, milestone, MR-check, or comment action"
+recommend = "bmad-glab-gitlab-ops"
+why = "Provides one JSON contract with strict repository, head SHA, and cleanup boundaries."
+
+[[routes]]
+kind = "intent"
+when = "Install, inspect, repair, disable, or re-enable the default GitLab Autopilot integration"
+recommend = "bmad-glab-story-setup-autopilot"
+alt = ["bmad-glab-autopilot"]
+why = "Runs the idempotent GitLab CI, runtime copy, policy, and relay installer with drift and unsafe-path checks."
+
+[[routes]]
+kind = "intent"
+when = "Install GitLab CI, schedule/API/trigger rules, sync commits, or the issue webhook relay"
+recommend = "bmad-glab-story-setup-ci"
+why = "Installs the sync fragment and webhook relay without overwriting a custom root .gitlab-ci.yml."
+
+[[routes]]
+kind = "state"
+when = "Audit an Autopilot queue, schedule window, lease, trusted command, triage proposal, or consume report"
+recommend = "bmad-glab-autopilot"
+why = "Runs policy checks, dry-run plans, handlers, leases, controlled consume, and summaries without bypassing guardrails."
+
+[[routes]]
+kind = "intent"
+when = "Enable or audit GitLab issue templates, external feedback isolation, model proposals, or explicit acceptance"
+recommend = "bmad-glab-feedback-intake"
+alt = ["bmad-glab-autopilot"]
+why = "Provides four Markdown templates, project/group author roles, isolated analysis, proposal hashes, and locked explicit acceptance."
+
+[[slots]]
+module = "method"
+when = "Delivering BMAD tickets as GitLab merge requests, including parallel worktrees and pipeline gates"
+recommend = "bmad-glab-story-build"
+why = "Wraps bmad-build with issue admission, one worktree per story, fixed TEA gating, and an MR that closes the GitLab issue."

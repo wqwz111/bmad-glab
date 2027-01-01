@@ -11,6 +11,7 @@ import {
 
 const COMMANDS = [
   { name: 'admit', re: /^\/bmad\s+admit\b/ },
+  { name: 'run', re: /^\/bmad\s+run\b/ },
   { name: 'pause', re: /^\/bmad\s+pause\b/ },
   { name: 'resume', re: /^\/bmad\s+resume\b/ },
   { name: 'retry', re: /^\/bmad\s+retry\b/ },
@@ -49,21 +50,36 @@ function latestCommand(commands) {
 
 function hasAcceptedMarker(notes) {
   return notes.some(
-    (note) => note?.trusted && String(note.body ?? '').includes('bmad-glab-feedback:accepted'),
+    (note) =>
+      note?.trusted && /^\s*<!--\s*bmad-glab-feedback:accepted\b/.test(String(note.body ?? '')),
   );
 }
 
 function failureAttempts(notes) {
   let attempts = 0;
   let lastFailureAt = '';
+  let lastFailureKind = '';
+  let lastFailureTime = 0;
   for (const note of notes) {
-    const match = String(note.body ?? '').match(/<!--\s*bmad-glab:failed\b[^>]*-->/);
+    if (note?.trusted !== true) continue;
+    const body = String(note.body ?? '');
+    const match = body.match(/^\s*<!--\s*bmad-glab:failed\b([^>]*)-->/);
     if (match) {
       attempts += 1;
-      lastFailureAt = note.created_at ?? lastFailureAt;
+      const createdAt = String(note.created_at ?? '');
+      const createdTime = Date.parse(createdAt);
+      const kind = match[1].match(/\bkind=([^\s]+)/)?.[1] ?? '';
+      const isNewer =
+        Number.isFinite(createdTime) &&
+        (!Number.isFinite(lastFailureTime) || createdTime >= lastFailureTime);
+      if (isNewer || !lastFailureAt) {
+        lastFailureAt = createdAt;
+        lastFailureKind = kind;
+        lastFailureTime = createdTime;
+      }
     }
   }
-  return { attempts, lastFailureAt };
+  return { attempts, lastFailureAt, lastFailureKind, lastFailureTime };
 }
 
 function activeBlockers(links = []) {
@@ -81,7 +97,6 @@ export function reduceIssue({
   links = [],
   policy,
   now = new Date(),
-  actor = 'bmad-glab',
   leaseTtlMinutes = 180,
 } = {}) {
   if (!issue) return { action: 'skip', reason: 'issue_missing' };
@@ -103,9 +118,14 @@ export function reduceIssue({
   if (lowerLabels.has('needs-human')) {
     return { action: 'needs_human', reason: 'human_gate_label' };
   }
+  const external = policy.intake?.external_feedback ?? {};
   const feedbackLabels = labels.filter((label) => label.toLowerCase().startsWith('feedback:'));
-  if (feedbackLabels.length > 0) {
-    const external = policy.intake?.external_feedback ?? {};
+  const externalAuthorRoles = new Set(external.author_roles ?? ['none', 'guest', 'reporter']);
+  const externalCandidate =
+    feedbackLabels.length > 0 ||
+    issue.feedback_template === true ||
+    (issue.author_role && externalAuthorRoles.has(issue.author_role));
+  if (externalCandidate) {
     if (!external.enabled) {
       return { action: 'skip', reason: 'external_feedback_disabled', labels: feedbackLabels };
     }
@@ -114,6 +134,7 @@ export function reduceIssue({
         action: external.require_human_acceptance === false ? 'feedback_proposal' : 'needs_human',
         reason: 'external_feedback_requires_acceptance',
         labels: feedbackLabels,
+        feedback_template: issue.feedback_template === true,
       };
     }
   }
@@ -143,7 +164,7 @@ export function reduceIssue({
   if (command?.name === 'accept-feedback') {
     return { action: 'needs_human', reason: 'acceptance_requires_feedback_flow', type, command };
   }
-  const activeLeases = parseLeaseMarkers(notes, now).filter((lease) => lease.actor !== actor);
+  const activeLeases = parseLeaseMarkers(notes, now);
   if (activeLeases.length > 0) {
     return { action: 'busy', reason: 'active_lease', leases: activeLeases, type };
   }
@@ -168,10 +189,12 @@ export function reduceIssue({
   }
   const failures = failureAttempts(notes);
   const maxAttempts = Number(policy.consume?.max_attempts ?? 3);
+  const commandTime = Date.parse(String(command?.created_at ?? ''));
+  const retryAfterFailure =
+    command?.name === 'retry' &&
+    Number.isFinite(commandTime) &&
+    (!Number.isFinite(failures.lastFailureTime) || commandTime > failures.lastFailureTime);
   if (failures.attempts >= maxAttempts) {
-    const retryAfterFailure =
-      command?.name === 'retry' &&
-      new Date(command.created_at).getTime() > new Date(failures.lastFailureAt).getTime();
     if (!retryAfterFailure) {
       return {
         action: 'retry_exhausted',
@@ -181,12 +204,36 @@ export function reduceIssue({
       };
     }
   }
+  if (failures.lastFailureKind === 'tea_unavailable' && !retryAfterFailure) {
+    return {
+      action: 'blocked',
+      reason: 'tea_unavailable_nonretryable',
+      attempts: failures.attempts,
+      type,
+    };
+  }
+  if (failures.lastFailureAt && !retryAfterFailure) {
+    const backoffMinutes = Number(policy.consume?.retry_backoff_minutes ?? 30);
+    if (Number.isFinite(failures.lastFailureTime) && backoffMinutes > 0) {
+      const elapsed = now.getTime() - failures.lastFailureTime;
+      if (elapsed >= 0 && elapsed < backoffMinutes * 60_000) {
+        return {
+          action: 'backoff_wait',
+          reason: 'retry_backoff_active',
+          retry_after: new Date(failures.lastFailureTime + backoffMinutes * 60_000).toISOString(),
+          attempts: failures.attempts,
+          type,
+        };
+      }
+    }
+  }
   return {
     action: 'ready',
     reason: 'explicit_type_fast_path',
     type,
     status: state,
     commands,
+    run_authorized: command?.name === 'run',
     attempts: failures.attempts,
     lease_ttl_minutes: leaseTtlMinutes,
   };

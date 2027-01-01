@@ -58,6 +58,9 @@ describe('Story Sync lifecycle and merge proof', () => {
 
     const real = run(SYNC_SCRIPT, fixture, ['--project-root', fixture.root, '--no-cleanup']);
     expect(real.status, real.stderr || real.stdout).toBe(0);
+    expect(JSON.parse(real.stdout).changed_files).toContain(
+      '_bmad-output/initiative-demo/tickets/epic-demo/tickets/story-demo.md',
+    );
     const after = readFileSync(storyPath(fixture), 'utf8');
     expect(after).toMatch(/^tracker_status: backlog$/m);
     expect(after).toMatch(/^assignee: "?maintainer"?$/m);
@@ -88,6 +91,56 @@ describe('Story Sync lifecycle and merge proof', () => {
     expect(readFileSync(storyPath(fixture), 'utf8')).toMatch(/^tracker_status: done$/m);
   });
 
+  it('proves a cross-project merged MR from the code project closing reference', () => {
+    const fixture = createTempProject({ crossProject: true });
+    addMergeRequest(fixture.state, 'platform/code-repo', {
+      iid: 12,
+      title: 'Cross-project story',
+      description: 'Closes platform/issue-tracker#42',
+      state: 'merged',
+      merged_at: '2027-01-01T00:00:00Z',
+      source_branch: 'story/1.1-demo',
+      target_branch: 'main',
+      sha: 'd'.repeat(40),
+    });
+    const issueProject = fixture.state.projects['gitlab.example.com/platform/issue-tracker'];
+    issueProject.issues['42'].state = 'closed';
+    issueProject.issues['42'].labels = ['story'];
+    issueProject.closed_by['42'] = [];
+    fixture.glab.writeState(fixture.state);
+    const result = run(SYNC_SCRIPT, fixture, ['--project-root', fixture.root, '--no-cleanup']);
+    expect(result.status, result.stderr || result.stdout).toBe(0);
+    expect(JSON.parse(result.stdout).planned[0]).toMatchObject({
+      tracker_status: 'done',
+      proof: { verified: true, mr_iid: 12 },
+    });
+  });
+
+  it('rejects an old merged MR when a later manual close has no fresh proof', () => {
+    const fixture = createTempProject();
+    addMergeRequest(fixture.state, 'platform/issue-tracker', {
+      iid: 13,
+      title: 'Old merged story',
+      description: 'Closes #42',
+      state: 'merged',
+      merged_at: '2027-01-01T00:00:00Z',
+      source_branch: 'story/1.1-old',
+      target_branch: 'main',
+      sha: 'e'.repeat(40),
+    });
+    const project = fixture.state.projects['gitlab.example.com/platform/issue-tracker'];
+    project.issues['42'].state = 'closed';
+    project.issues['42'].closed_at = '2027-02-01T00:00:00Z';
+    project.issues['42'].labels = ['story'];
+    project.closed_by['42'] = [];
+    fixture.glab.writeState(fixture.state);
+    const result = run(SYNC_SCRIPT, fixture, ['--project-root', fixture.root, '--no-cleanup']);
+    expect(result.status, result.stderr || result.stdout).toBe(0);
+    const report = JSON.parse(result.stdout);
+    expect(report.planned).toEqual([]);
+    expect(report.decisions[0]).toMatchObject({ reason: 'needs_decision' });
+  });
+
   it('does not mark done for a manual close without proof, but mirrors dropped', () => {
     const fixture = createTempProject();
     let state = fixture.glab.readState();
@@ -110,6 +163,27 @@ describe('Story Sync lifecycle and merge proof', () => {
     expect(dropped.status).toBe(0);
     expect(JSON.parse(dropped.stdout).planned[0].tracker_status).toBe('dropped');
     expect(readFileSync(storyPath(fixture), 'utf8')).toMatch(/^tracker_status: dropped$/m);
+  });
+
+  it('rejects duplicate issue mappings during --adopt-v2 before mirroring', () => {
+    const fixture = createTempProject();
+    const mapPath = path.join(fixture.root, 'legacy-map.json');
+    writeFileSync(mapPath, JSON.stringify({ 1.1: 42, 1.2: 42 }));
+    const result = run(SYNC_SCRIPT, fixture, [
+      '--project-root',
+      fixture.root,
+      '--adopt-v2',
+      mapPath,
+      '--dry-run',
+    ]);
+    expect(result.status).toBe(2);
+    const report = JSON.parse(result.stdout);
+    expect(report.adopted).toBe(false);
+    expect(report.problems).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({ ref: '1.2', reason: 'duplicate_issue_mapping' }),
+      ]),
+    );
   });
 });
 
@@ -221,5 +295,25 @@ describe('Story Sync Content', () => {
     ]);
     expect(isolated.status).toBe(0);
     expect(JSON.parse(isolated.stdout).items[0].reason).toBe('external_feedback_source_isolated');
+  });
+
+  it('fails closed before writing when two local tickets share one tracker id', () => {
+    const fixture = createTempProject();
+    const backlog = path.join(fixture.root, '_bmad-output/backlog');
+    mkdirSync(backlog, { recursive: true });
+    writeFileSync(
+      path.join(backlog, 'story-duplicate.md'),
+      '---\ntracker_id: "42"\nremote: "https://gitlab.example.com/platform/issue-tracker/-/issues/42"\ntype: story\ntitle: "Duplicate"\n---\n\n# Duplicate\n',
+    );
+    const statePath = path.join(fixture.root, '_bmad-output/.bmad-glab/content-state.json');
+    const result = run(CONTENT_SCRIPT, fixture, [
+      '--project-root',
+      fixture.root,
+      '--state-file',
+      statePath,
+      '--dry-run',
+    ]);
+    expect(result.status).toBe(2);
+    expect(JSON.parse(result.stdout).error).toBe('duplicate_tracker_id');
   });
 });

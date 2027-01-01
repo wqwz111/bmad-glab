@@ -7,6 +7,7 @@ import {
   getIssue,
   issueState,
   issueUrl,
+  parseGitLabProjectRef,
   parseIssueRemote,
   readFrontmatterValue,
   resolveRepositoryContext,
@@ -16,6 +17,7 @@ import {
   runSubprocess,
   sameProject,
   sanitizeSingleLine,
+  statusTickets,
   verifyMergedMrProof,
 } from '../../bmad-glab-gitlab-ops/scripts/gitlab-core.mjs';
 
@@ -31,8 +33,16 @@ function parseArgs(argv) {
     };
     if (token === '--project-root') options.projectRoot = next();
     else if (token === '--container') options.container = next();
-    else if (token === '--issue') options.issue = Number(next());
-    else if (token === '--dry-run') options.dryRun = true;
+    else if (token === '--issue') {
+      const iid = Number(next());
+      if (!Number.isInteger(iid) || iid <= 0) {
+        throw new CliError('--issue must be a positive integer', {
+          code: 'argument_invalid',
+          exitCode: 2,
+        });
+      }
+      options.issue = iid;
+    } else if (token === '--dry-run') options.dryRun = true;
     else if (token === '--no-cleanup') options.cleanup = false;
     else if (token === '--accept-closed')
       for (const item of next().split(',')) options.acceptClosed.add(Number(item.trim()));
@@ -86,6 +96,22 @@ async function mirrorTickets(projectRoot, options, items) {
     });
   }
   return JSON.parse(result.stdout);
+}
+
+async function mirroredChangedFiles(context, options, mirrorReport) {
+  const mirrored = Array.isArray(mirrorReport?.mirrored) ? mirrorReport.mirrored : [];
+  if (mirrored.length === 0) return [];
+  const status = await ticketsCli(context.project_root, ['status', ...containerArgs(options)]);
+  const rows = statusTickets(status);
+  const changed = new Set();
+  for (const entry of mirrored) {
+    const row =
+      rows.find((candidate) => String(candidate.ref) === String(entry.ref)) ??
+      rows.find((candidate) => path.basename(String(candidate.file ?? '')) === String(entry.file));
+    const filePath = resolveTicketFilePath(context.output_folder, row);
+    if (filePath) changed.add(path.relative(context.project_root, filePath));
+  }
+  return [...changed].sort();
 }
 
 function containerArgs(options) {
@@ -190,6 +216,12 @@ export async function syncGitLabStatus(argv = process.argv.slice(2)) {
         'sync-gitlab-status.mjs [--project-root <dir>] [--container <dir>] [--issue <iid>] [--dry-run] [--accept-closed <iids>] [--no-cleanup] [--adopt-v2 <file>]',
     };
   }
+  if (options.adoptV2 && Number.isInteger(options.issue)) {
+    throw new CliError('--adopt-v2 cannot be combined with --issue', {
+      code: 'argument_invalid',
+      exitCode: 2,
+    });
+  }
   const context = await resolveRepositoryContext({ projectRoot: options.projectRoot });
   if (options.eventProject) {
     const event = parseIssueOrProject(options.eventProject, context.issue_project.host);
@@ -221,13 +253,30 @@ export async function syncGitLabStatus(argv = process.argv.slice(2)) {
     };
   }
   const status = await ticketsCli(context.project_root, ['status', ...containerArgs(options)]);
-  const rows = status.tickets ?? [];
+  const rows = statusTickets(status);
   if (options.adoptV2) {
     const map = parseLegacyMap(options.adoptV2);
     const byRef = new Map(rows.map((row) => [String(row.ref), row]));
     const items = [];
     const problems = [];
+    const seenRefs = new Set();
+    const seenIssues = new Map();
     for (const entry of map) {
+      if (seenRefs.has(String(entry.ref))) {
+        problems.push({ ref: entry.ref, reason: 'duplicate_ref' });
+        continue;
+      }
+      seenRefs.add(String(entry.ref));
+      if (Number.isInteger(entry.issue) && seenIssues.has(entry.issue)) {
+        problems.push({
+          ref: entry.ref,
+          issue: entry.issue,
+          reason: 'duplicate_issue_mapping',
+          first: seenIssues.get(entry.issue),
+        });
+        continue;
+      }
+      if (Number.isInteger(entry.issue)) seenIssues.set(entry.issue, String(entry.ref));
       const row = byRef.get(entry.ref);
       if (!row) {
         problems.push({ ref: entry.ref, issue: entry.issue, reason: 'unmatched_ticket' });
@@ -263,6 +312,10 @@ export async function syncGitLabStatus(argv = process.argv.slice(2)) {
     let mirrorReport = null;
     if (!options.dryRun && items.length > 0) {
       mirrorReport = await mirrorTickets(context.project_root, options, items);
+      mirrorReport = {
+        ...mirrorReport,
+        changed_files: await mirroredChangedFiles(context, options, mirrorReport),
+      };
     }
     return {
       ok: true,
@@ -270,6 +323,7 @@ export async function syncGitLabStatus(argv = process.argv.slice(2)) {
       dry_run: Boolean(options.dryRun),
       items,
       mirror: mirrorReport,
+      changed_files: mirrorReport?.changed_files ?? [],
     };
   }
   const selected = rows.filter((row) => !options.issue || Number(row.tracker_id) === options.issue);
@@ -366,6 +420,10 @@ export async function syncGitLabStatus(argv = process.argv.slice(2)) {
   let mirrorReport = null;
   if (!options.dryRun && mirrorItems.length > 0) {
     mirrorReport = await mirrorTickets(context.project_root, options, mirrorItems);
+    mirrorReport = {
+      ...mirrorReport,
+      changed_files: await mirroredChangedFiles(context, options, mirrorReport),
+    };
   }
   const cleanup = [];
   if (!options.dryRun && options.cleanup) {
@@ -384,15 +442,20 @@ export async function syncGitLabStatus(argv = process.argv.slice(2)) {
     planned,
     decisions,
     mirror: mirrorReport,
+    changed_files: mirrorReport?.changed_files ?? [],
     cleanup,
   };
 }
 
-function parseIssueOrProject(raw, _defaultHost) {
+function parseIssueOrProject(raw, defaultHost) {
   if (String(raw).includes('#') || String(raw).includes('/-/issues/')) {
     return parseIssueRemote(String(raw));
   }
-  return parseIssueRemote(raw) || null;
+  try {
+    return parseGitLabProjectRef(String(raw), { defaultHost });
+  } catch {
+    return null;
+  }
 }
 
 const invokedPath = process.argv[1] ? pathToFileURL(path.resolve(process.argv[1])).href : '';

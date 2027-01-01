@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { existsSync, readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
 
 const statePath = process.env.FAKE_GLAB_STATE;
 if (!statePath || !existsSync(statePath)) {
@@ -42,7 +42,9 @@ state.calls.push({
 const body = input ? JSON.parse(input) : null;
 
 function save() {
-  writeFileSync(statePath, `${JSON.stringify(state, null, 2)}\n`);
+  const temporary = `${statePath}.${process.pid}.tmp`;
+  writeFileSync(temporary, `${JSON.stringify(state, null, 2)}\n`);
+  renameSync(temporary, statePath);
 }
 function fail(status, message) {
   save();
@@ -192,6 +194,9 @@ if (rest === '' && method === 'GET') {
   if (method === 'GET') result = issue.links;
   else if (method === 'POST') {
     const targetProject = findProject(body.target_project_id);
+    if (!/^\d+$/.test(String(body.target_project_id ?? ''))) {
+      fail(400, 'target_project_id must be numeric');
+    }
     if (!targetProject) fail(404, 'target project not found');
     const targetIssue = issueFor(targetProject, body.target_issue_iid);
     if (!targetIssue) fail(404, 'target issue not found');
@@ -272,7 +277,19 @@ if (rest === '' && method === 'GET') {
       .split(',')
       .filter(Boolean),
     author: { id: 1, username: 'maintainer' },
+    changed_files: [],
   });
+  try {
+    const target = body.target_branch || project.data.default_branch || 'main';
+    mr.changed_files = execFileSync('git', ['diff', '--name-only', `${target}..HEAD`], {
+      cwd: process.cwd(),
+      encoding: 'utf8',
+    })
+      .split(/\r?\n/)
+      .filter(Boolean);
+  } catch {
+    mr.changed_files = state.auto_changed_files ?? [];
+  }
   if (state.auto_pipeline) {
     const pipelineId = 800 + iid;
     project.data.pipelines ??= {};
@@ -292,6 +309,33 @@ if (rest === '' && method === 'GET') {
   }
   project.data.merge_requests[String(iid)] = mr;
   result = mr;
+} else if (/^merge_requests\/(\d+)\/changes$/.test(rest) && method === 'GET') {
+  const iid = Number(rest.match(/^merge_requests\/(\d+)\/changes$/)[1]);
+  const mr = mrFor(project, iid);
+  if (!mr) fail(404, 'merge request not found');
+  result = {
+    changes: (mr.changed_files ?? []).map((file) => ({ old_path: file, new_path: file })),
+  };
+} else if (/^merge_requests\/(\d+)\/notes$/.test(rest)) {
+  const iid = Number(rest.match(/^merge_requests\/(\d+)\/notes$/)[1]);
+  if (!mrFor(project, iid)) fail(404, 'merge request not found');
+  project.data.merge_request_notes ??= {};
+  project.data.merge_request_notes[String(iid)] ??= [];
+  if (method === 'GET') result = project.data.merge_request_notes[String(iid)];
+  else if (method === 'POST') {
+    const note = {
+      id: nextIid(
+        Object.fromEntries(
+          project.data.merge_request_notes[String(iid)].map((item) => [item.id, item]),
+        ),
+      ),
+      body: body.body,
+      author: { id: 1, username: 'maintainer' },
+      created_at: new Date().toISOString(),
+    };
+    project.data.merge_request_notes[String(iid)].push(note);
+    result = note;
+  }
 } else if (/^merge_requests\/(\d+)$/.test(rest)) {
   const iid = Number(rest.match(/^merge_requests\/(\d+)$/)[1]);
   const mr = mrFor(project, iid);
@@ -357,5 +401,10 @@ if (rest === '' && method === 'GET') {
   fail(404, `unsupported endpoint ${method} ${rest}`);
 }
 
+if (method === 'GET' && Array.isArray(result) && query.has('page')) {
+  const page = Math.max(1, Number(query.get('page')) || 1);
+  const perPage = Math.max(1, Number(query.get('per_page')) || 20);
+  result = result.slice((page - 1) * perPage, page * perPage);
+}
 save();
 process.stdout.write(`${JSON.stringify(result)}\n`);

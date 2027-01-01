@@ -10,21 +10,27 @@ function safeEqual(left, right) {
   return timingSafeEqual(a, b);
 }
 
-export function validateWebhook({ headers, payload, secret, allowedProjects }) {
+function tokenMatches(headers, secret) {
   const supplied = headers['x-gitlab-token'] ?? headers['X-Gitlab-Token'] ?? '';
-  if (!secret || !safeEqual(supplied, secret))
-    return { ok: false, status: 401, reason: 'invalid_token' };
+  return Boolean(secret) && safeEqual(supplied, secret);
+}
+
+export function validateWebhook({ headers, payload, secret, allowedProjects }) {
+  if (!tokenMatches(headers, secret)) return { ok: false, status: 401, reason: 'invalid_token' };
   if (!payload || typeof payload !== 'object')
     return { ok: false, status: 400, reason: 'invalid_payload' };
   const kind = payload.object_kind;
-  if (!['issue', 'note', 'merge_request'].includes(kind)) {
+  if (!['issue', 'note'].includes(kind)) {
     return { ok: false, status: 400, reason: 'unsupported_object_kind' };
   }
   const project = payload.project?.path_with_namespace ?? '';
-  if (!project || (allowedProjects?.length && !allowedProjects.includes(project))) {
+  if (!project || !allowedProjects?.length || !allowedProjects.includes(project)) {
     return { ok: false, status: 403, reason: 'project_not_allowed' };
   }
-  const issueIid = Number(payload.issue?.iid ?? payload.object_attributes?.iid ?? 0) || null;
+  if (kind === 'note' && !payload.issue) {
+    return { ok: false, status: 400, reason: 'issue_note_required' };
+  }
+  const issueIid = Number(payload.issue?.iid ?? 0) || null;
   if (!issueIid) return { ok: false, status: 400, reason: 'missing_issue_iid' };
   const action = payload.object_attributes?.action ?? payload.action ?? '';
   return {
@@ -75,8 +81,30 @@ export function createRelayServer({
       response.writeHead(405).end('method not allowed');
       return;
     }
+    if (!tokenMatches(request.headers, secret)) {
+      response.writeHead(401).end('invalid_token');
+      return;
+    }
+    const declaredLength = Number(request.headers['content-length'] ?? 0);
+    if (Number.isFinite(declaredLength) && declaredLength > 1_048_576) {
+      response.writeHead(413).end('payload too large');
+      return;
+    }
     const chunks = [];
-    for await (const chunk of request) chunks.push(chunk);
+    let received = 0;
+    try {
+      for await (const chunk of request) {
+        received += chunk.length;
+        if (received > 1_048_576) {
+          response.writeHead(413).end('payload too large');
+          return;
+        }
+        chunks.push(chunk);
+      }
+    } catch {
+      if (!response.headersSent) response.writeHead(400).end('request read failed');
+      return;
+    }
     let payload;
     try {
       payload = JSON.parse(Buffer.concat(chunks).toString('utf8'));
@@ -128,6 +156,16 @@ if (import.meta.url === pathToFileURL(process.argv[1] || '').href) {
     console.log(
       'usage: webhook-relay.mjs --project-id <id> --ref <branch> --api-url <url> [--port 8080]',
     );
+  } else if (
+    !options.allowedProjects?.length ||
+    !options.projectId ||
+    !process.env.BMAD_RELAY_SECRET ||
+    !process.env.BMAD_GLAB_TRIGGER_TOKEN
+  ) {
+    process.stderr.write(
+      'BMAD_RELAY_SECRET, BMAD_GLAB_TRIGGER_TOKEN, --project-id and --allowed-projects are required\n',
+    );
+    process.exitCode = 2;
   } else {
     const server = createRelayServer({
       secret: process.env.BMAD_RELAY_SECRET,

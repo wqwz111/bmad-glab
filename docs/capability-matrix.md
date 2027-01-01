@@ -23,7 +23,7 @@ owner: Sofia / Winston
 | MR Check | PR 五态与失败摘要 | MR pipeline/jobs/bridges 五态，manual/skipped 保守处理 | green/pending/failed/timeout/no-checks 全覆盖 | E2 / 2.2 |
 | Story Sync | merged PR 证明、标签/assignee 镜像、清理 | `closed_by` MR 证明、project 边界、`dropped`、worktree cleanup | dry-run 零写入；人工关闭需批准；错项目/错分支阻断 | E2 / 2.3 |
 | Content Sync | 单向 title/body、冲突哈希 | 同状态机 + GitLab description、external source 隔离 | remote/both/baseline 冲突、写前重读与回滚测试 | E2 / 2.3 |
-| Setup CI | Actions workflow + cross-repo relay | `.gitlab/ci` 模板、schedule/trigger/webhook relay | MR/schedule/manual/trigger rules；不覆盖用户 CI；验签 | E2 / 2.4 |
+| Setup CI | Actions workflow + cross-repo relay | `.gitlab/ci` 模板、schedule/trigger/webhook relay、同步提交脚本 | MR/schedule/manual/trigger rules；不覆盖用户 CI；验签；仅提交报告工单文件 | E2 / 2.4 |
 | Autopilot policy | v2 `gh-intake.toml`、schedule、models | v2 `glab-intake.toml`、时间窗、profile 隔离 | strict validate、禁止 `autopilot:*`、预算与密钥校验 | E3 / 3.1 |
 | 统一 Intake | proposal、reducer、lease、migration、audit | 同领域模型 + GitLab label/note/link、membership | 命令角色、租约竞态、幂等迁移、strict audit 测试 | E3 / 3.1 |
 | 模型 Triage | 隔离分析、schema、哈希、人工 `/bmad admit` | 独立 `triage-pipeline.mjs`、无 token 分析 | 无关键词回退；篡改/过期/隔离失败阻断 | E3 / 3.2 |

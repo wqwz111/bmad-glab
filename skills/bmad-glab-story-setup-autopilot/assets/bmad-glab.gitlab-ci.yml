@@ -4,10 +4,11 @@
 variables:
   BMAD_GLAB_POLICY: "_bmad/custom/glab-intake.toml"
   BMAD_GLAB_OUTPUT_DIR: ".bmad-glab-output"
+  GIT_DEPTH: "0"
 
 .bmad-glab-base:
   stage: test
-  timeout: 60m
+  timeout: 240m
 
 bmad-glab:mr-check:
   extends: .bmad-glab-base
@@ -24,16 +25,15 @@ bmad-glab:mr-check:
 
 bmad-glab:sync:
   extends: .bmad-glab-base
-  resource_group: bmad-glab-sync
+  resource_group: bmad-glab-ticket-write
   rules:
-    - if: '$CI_PIPELINE_SOURCE == "schedule"'
-    - if: '$CI_PIPELINE_SOURCE == "web"'
-    - if: '$CI_PIPELINE_SOURCE == "api"'
-    - if: '$CI_PIPELINE_SOURCE == "trigger"'
-    - if: '$CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH'
+    - if: '$CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH && ($CI_PIPELINE_SOURCE == "schedule" || $CI_PIPELINE_SOURCE == "web" || $CI_PIPELINE_SOURCE == "api" || $CI_PIPELINE_SOURCE == "trigger" || $CI_PIPELINE_SOURCE == "push")'
   script:
     - mkdir -p "$BMAD_GLAB_OUTPUT_DIR"
+    - git fetch origin "$CI_DEFAULT_BRANCH"
+    - git checkout -B "$CI_DEFAULT_BRANCH" "origin/$CI_DEFAULT_BRANCH"
     - node .gitlab/bmad-glab/skills/bmad-glab-story-sync/scripts/sync-gitlab-status.mjs --project-root . --no-cleanup ${BMAD_GLAB_EVENT_PROJECT:+--event-project "$BMAD_GLAB_EVENT_PROJECT"} ${BMAD_GLAB_EVENT_ISSUE_IID:+--issue "$BMAD_GLAB_EVENT_ISSUE_IID"} > "$BMAD_GLAB_OUTPUT_DIR/sync.json"
+    - bash .gitlab/bmad-glab/skills/bmad-glab-story-sync/assets/commit-sync.sh "$PWD" "$BMAD_GLAB_OUTPUT_DIR/sync.json"
   artifacts:
     when: always
     paths:
@@ -43,10 +43,7 @@ bmad-glab:plan:
   extends: .bmad-glab-base
   resource_group: bmad-glab-plan
   rules:
-    - if: '$CI_PIPELINE_SOURCE == "schedule"'
-    - if: '$CI_PIPELINE_SOURCE == "web"'
-    - if: '$CI_PIPELINE_SOURCE == "api"'
-    - if: '$CI_PIPELINE_SOURCE == "trigger"'
+    - if: '$CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH && ($CI_PIPELINE_SOURCE == "schedule" || $CI_PIPELINE_SOURCE == "web" || $CI_PIPELINE_SOURCE == "api" || $CI_PIPELINE_SOURCE == "trigger")'
   script:
     - mkdir -p "$BMAD_GLAB_OUTPUT_DIR"
     - node .gitlab/bmad-glab/skills/bmad-glab-autopilot/scripts/autopilot.mjs --check --strict --policy "$BMAD_GLAB_POLICY"
@@ -57,6 +54,23 @@ bmad-glab:plan:
       - "$BMAD_GLAB_OUTPUT_DIR/plan.json"
       - ".gitlab/bmad-glab/skills/"
 
+bmad-glab:handle:
+  extends: .bmad-glab-base
+  needs:
+    - job: bmad-glab:plan
+      artifacts: true
+  resource_group: bmad-glab-ticket-write
+  rules:
+    - if: '$CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH && $BMAD_GLAB_EVENT_ISSUE_IID && ($CI_PIPELINE_SOURCE == "web" || $CI_PIPELINE_SOURCE == "api" || $CI_PIPELINE_SOURCE == "trigger")'
+  script:
+    - mkdir -p "$BMAD_GLAB_OUTPUT_DIR"
+    - node .gitlab/bmad-glab/skills/bmad-glab-autopilot/scripts/autopilot.mjs handle --policy "$BMAD_GLAB_POLICY" --issue "$BMAD_GLAB_EVENT_ISSUE_IID" > "$BMAD_GLAB_OUTPUT_DIR/handle.json"
+    - bash .gitlab/bmad-glab/skills/bmad-glab-story-sync/assets/commit-sync.sh "$PWD" "$BMAD_GLAB_OUTPUT_DIR/handle.json"
+  artifacts:
+    when: always
+    paths:
+      - "$BMAD_GLAB_OUTPUT_DIR/handle.json"
+
 bmad-glab:triage-analyze:
   extends: .bmad-glab-base
   needs:
@@ -66,7 +80,7 @@ bmad-glab:triage-analyze:
     GIT_STRATEGY: none
   resource_group: bmad-glab-triage
   rules:
-    - if: '$BMAD_GLAB_ENABLE_TRIAGE == "true" && ($CI_PIPELINE_SOURCE == "schedule" || $CI_PIPELINE_SOURCE == "web" || $CI_PIPELINE_SOURCE == "api" || $CI_PIPELINE_SOURCE == "trigger")'
+    - if: '$CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH && $BMAD_GLAB_ENABLE_TRIAGE == "true" && ($CI_PIPELINE_SOURCE == "schedule" || $CI_PIPELINE_SOURCE == "web" || $CI_PIPELINE_SOURCE == "api" || $CI_PIPELINE_SOURCE == "trigger")'
   script:
     - |
       env -i PATH="$PATH" HOME="$HOME" TMPDIR="${TMPDIR:-/tmp}" LANG="${LANG:-C.UTF-8}" TRIAGE_API_KEY="${TRIAGE_API_KEY:-}" \
@@ -85,10 +99,10 @@ bmad-glab:triage-writeback:
       artifacts: true
   resource_group: bmad-glab-triage-writeback
   rules:
-    - if: '$BMAD_GLAB_ENABLE_TRIAGE == "true" && ($CI_PIPELINE_SOURCE == "schedule" || $CI_PIPELINE_SOURCE == "web" || $CI_PIPELINE_SOURCE == "api" || $CI_PIPELINE_SOURCE == "trigger")'
+    - if: '$CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH && $BMAD_GLAB_ENABLE_TRIAGE == "true" && ($CI_PIPELINE_SOURCE == "schedule" || $CI_PIPELINE_SOURCE == "web" || $CI_PIPELINE_SOURCE == "api" || $CI_PIPELINE_SOURCE == "trigger")'
   script:
     - |
-      env -i PATH="$PATH" HOME="$HOME" TMPDIR="${TMPDIR:-/tmp}" LANG="${LANG:-C.UTF-8}" \
+      env -i PATH="$PATH" HOME="$HOME" TMPDIR="${TMPDIR:-/tmp}" LANG="${LANG:-C.UTF-8}" CI="true" \
         BMAD_GITLAB_ISSUE_TOKEN="${BMAD_GITLAB_ISSUE_TOKEN:-}" \
         CI_PROJECT_PATH="${CI_PROJECT_PATH:-}" CI_SERVER_HOST="${CI_SERVER_HOST:-}" \
         node .gitlab/bmad-glab/skills/bmad-glab-autopilot/scripts/triage-pipeline.mjs writeback --project-root . --policy "$BMAD_GLAB_POLICY" --input "$BMAD_GLAB_OUTPUT_DIR/triage.json" > "$BMAD_GLAB_OUTPUT_DIR/triage-writeback.json"
@@ -101,7 +115,7 @@ bmad-glab:feedback-collect:
   extends: .bmad-glab-base
   resource_group: bmad-glab-feedback-collect
   rules:
-    - if: '$BMAD_GLAB_ENABLE_FEEDBACK == "true" && ($CI_PIPELINE_SOURCE == "schedule" || $CI_PIPELINE_SOURCE == "web" || $CI_PIPELINE_SOURCE == "api" || $CI_PIPELINE_SOURCE == "trigger")'
+    - if: '$CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH && $BMAD_GLAB_ENABLE_FEEDBACK == "true" && ($CI_PIPELINE_SOURCE == "schedule" || $CI_PIPELINE_SOURCE == "web" || $CI_PIPELINE_SOURCE == "api" || $CI_PIPELINE_SOURCE == "trigger")'
   script:
     - mkdir -p "$BMAD_GLAB_OUTPUT_DIR"
     - node .gitlab/bmad-glab/skills/bmad-glab-feedback-intake/scripts/feedback-pipeline.mjs collect --project-root . --policy "$BMAD_GLAB_POLICY" --output "$BMAD_GLAB_OUTPUT_DIR/feedback-collect.json"
@@ -120,7 +134,7 @@ bmad-glab:feedback-analyze:
     GIT_STRATEGY: none
   resource_group: bmad-glab-feedback-analyze
   rules:
-    - if: '$BMAD_GLAB_ENABLE_FEEDBACK == "true" && ($CI_PIPELINE_SOURCE == "schedule" || $CI_PIPELINE_SOURCE == "web" || $CI_PIPELINE_SOURCE == "api" || $CI_PIPELINE_SOURCE == "trigger")'
+    - if: '$CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH && $BMAD_GLAB_ENABLE_FEEDBACK == "true" && ($CI_PIPELINE_SOURCE == "schedule" || $CI_PIPELINE_SOURCE == "web" || $CI_PIPELINE_SOURCE == "api" || $CI_PIPELINE_SOURCE == "trigger")'
   script:
     - |
       env -i PATH="$PATH" HOME="$HOME" TMPDIR="${TMPDIR:-/tmp}" LANG="${LANG:-C.UTF-8}" EXTERNAL_FEEDBACK_API_KEY="${EXTERNAL_FEEDBACK_API_KEY:-}" \
@@ -139,13 +153,13 @@ bmad-glab:feedback-writeback:
       artifacts: true
   resource_group: bmad-glab-feedback-writeback
   rules:
-    - if: '$BMAD_GLAB_ENABLE_FEEDBACK == "true" && ($CI_PIPELINE_SOURCE == "schedule" || $CI_PIPELINE_SOURCE == "web" || $CI_PIPELINE_SOURCE == "api" || $CI_PIPELINE_SOURCE == "trigger")'
+    - if: '$CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH && $BMAD_GLAB_ENABLE_FEEDBACK == "true" && ($CI_PIPELINE_SOURCE == "schedule" || $CI_PIPELINE_SOURCE == "web" || $CI_PIPELINE_SOURCE == "api" || $CI_PIPELINE_SOURCE == "trigger")'
   script:
     - |
-      env -i PATH="$PATH" HOME="$HOME" TMPDIR="${TMPDIR:-/tmp}" LANG="${LANG:-C.UTF-8}" \
+      env -i PATH="$PATH" HOME="$HOME" TMPDIR="${TMPDIR:-/tmp}" LANG="${LANG:-C.UTF-8}" CI="true" \
         BMAD_GITLAB_ISSUE_TOKEN="${BMAD_GITLAB_ISSUE_TOKEN:-}" \
         CI_PROJECT_PATH="${CI_PROJECT_PATH:-}" CI_SERVER_HOST="${CI_SERVER_HOST:-}" \
-        node .gitlab/bmad-glab/skills/bmad-glab-feedback-intake/scripts/feedback-pipeline.mjs writeback --project-root . --input "$BMAD_GLAB_OUTPUT_DIR/feedback-proposals.json" > "$BMAD_GLAB_OUTPUT_DIR/feedback-writeback.json"
+        node .gitlab/bmad-glab/skills/bmad-glab-feedback-intake/scripts/feedback-pipeline.mjs writeback --project-root . --policy "$BMAD_GLAB_POLICY" --input "$BMAD_GLAB_OUTPUT_DIR/feedback-proposals.json" > "$BMAD_GLAB_OUTPUT_DIR/feedback-writeback.json"
   artifacts:
     when: always
     paths:
@@ -153,12 +167,20 @@ bmad-glab:feedback-writeback:
 
 bmad-glab:consume:
   extends: .bmad-glab-base
+  needs:
+    - job: bmad-glab:plan
+      artifacts: true
+    - job: bmad-glab:handle
+      optional: true
   resource_group: bmad-glab-consume
   rules:
-    - if: '$BMAD_GLAB_ENABLE_CONSUME == "true" && ($CI_PIPELINE_SOURCE == "schedule" || $CI_PIPELINE_SOURCE == "web" || $CI_PIPELINE_SOURCE == "api" || $CI_PIPELINE_SOURCE == "trigger")'
+    - if: '$CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH && $BMAD_GLAB_ENABLE_CONSUME == "true" && ($CI_PIPELINE_SOURCE == "schedule" || $CI_PIPELINE_SOURCE == "web" || $CI_PIPELINE_SOURCE == "api" || $CI_PIPELINE_SOURCE == "trigger")'
   script:
     - mkdir -p "$BMAD_GLAB_OUTPUT_DIR"
+    - git fetch origin "$CI_DEFAULT_BRANCH"
+    - git checkout -B "$CI_DEFAULT_BRANCH" "origin/$CI_DEFAULT_BRANCH"
     - node .gitlab/bmad-glab/skills/bmad-glab-autopilot/scripts/autopilot.mjs consume --policy "$BMAD_GLAB_POLICY" --output "$BMAD_GLAB_OUTPUT_DIR/consume.json"
+    - bash .gitlab/bmad-glab/skills/bmad-glab-story-sync/assets/commit-sync.sh "$PWD" "$BMAD_GLAB_OUTPUT_DIR/consume.json"
   artifacts:
     when: always
     paths:

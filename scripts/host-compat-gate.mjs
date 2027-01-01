@@ -3,6 +3,7 @@ import { readFileSync } from 'node:fs';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { loadSkills, registerSkills } from '../host-adapter-contract.mjs';
+import { parseToml } from '../skills/bmad-glab-gitlab-ops/scripts/gitlab-core.mjs';
 
 const ROOT = path.resolve(path.dirname(new URL(import.meta.url).pathname), '..');
 const EXPECTED_VERSION = '0.1.0';
@@ -43,6 +44,28 @@ export async function runHostCompatGate({ repoRoot = ROOT } = {}) {
   const ids = skills.map((skill) => skill.id);
   for (const id of [...EXPECTED_MEMBERS, 'bmod-bmad-glab']) {
     if (!ids.includes(id)) errors.push(`missing_skill:${id}`);
+  }
+  const routingPath = path.join(repoRoot, 'skills/bmod-bmad-glab/help/routing.toml');
+  try {
+    const routing = parseToml(readFileSync(routingPath, 'utf8'));
+    if (!routing.module?.role || !routing.module?.rules?.length) {
+      errors.push('bmod_routing_module_missing');
+    }
+    const routed = new Set((routing.routes ?? []).map((route) => route.recommend));
+    for (const id of EXPECTED_MEMBERS) {
+      if (!routed.has(id)) {
+        errors.push(`missing_bmod_route:${id}`);
+      }
+    }
+    if (
+      !(routing.slots ?? []).some(
+        (slot) => slot.module === 'method' && slot.recommend === 'bmad-glab-story-build',
+      )
+    ) {
+      errors.push('missing_method_slot_route');
+    }
+  } catch (error) {
+    errors.push(`bmod_routing_invalid:${error.message}`);
   }
   const pluginModule = await import(
     pathToFileURL(path.join(repoRoot, '.opencode/plugins/bmad-glab.js')).href

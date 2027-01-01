@@ -4,6 +4,7 @@ import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 import {
   assertIsolatedAnalysisEnv,
+  modelKeyEnvNames,
   runModelAnalysis,
 } from '../../bmad-glab-feedback-intake/scripts/feedback-analysis.mjs';
 import {
@@ -13,13 +14,14 @@ import {
 } from '../../bmad-glab-feedback-intake/scripts/feedback-core.mjs';
 import {
   addIssueNote,
+  annotateIssueNotes,
   CliError,
   getIssue,
   listIssueNotes,
   resolveRepositoryContext,
   runCliMain,
 } from '../../bmad-glab-gitlab-ops/scripts/gitlab-core.mjs';
-import { loadPolicy, typeMatches } from './intake-core.mjs';
+import { loadPolicy, trustedRoles, typeMatches } from './intake-core.mjs';
 
 const FENCE = String.fromCharCode(96).repeat(3);
 
@@ -73,9 +75,10 @@ export function renderTriageProposalComment(item) {
 export function parseTriageProposals(notes = []) {
   const results = [];
   for (const note of notes) {
+    if (note?.trusted !== true) continue;
     const body = String(note.body ?? '');
     const marker = body.match(
-      /<!--\s*bmad-glab:triage-proposal\s+hash=([a-f0-9]{64})\s+source_hash=([a-f0-9]{64})\s+model_profile=([^\s]+)\s*-->/,
+      /^\s*<!--\s*bmad-glab:triage-proposal\s+hash=([a-f0-9]{64})\s+source_hash=([a-f0-9]{64})\s+model_profile=([^\s]+)\s*-->/,
     );
     if (!marker) continue;
     const match = body.match(new RegExp(`${FENCE}json\\s*([\\s\\S]*?)\\s*${FENCE}`));
@@ -163,9 +166,7 @@ export async function analyzeTriage(options) {
 }
 
 export async function writebackTriage(options) {
-  const modelKeys = Object.keys(process.env).filter((key) =>
-    /(?:DEEPSEEK|OPENAI|ANTHROPIC|GEMINI|EXTERNAL_FEEDBACK|TRIAGE)_API_KEY$/.test(key),
-  );
+  const modelKeys = modelKeyEnvNames(process.env);
   if (modelKeys.length > 0) {
     throw new CliError('triage writeback must not receive model keys', {
       code: 'isolation_failed',
@@ -182,6 +183,7 @@ export async function writebackTriage(options) {
   const policyPath =
     options.policy ?? path.join(context.project_root, '_bmad/custom/glab-intake.toml');
   const policy = loadPolicy(policyPath);
+  const allowedRoles = trustedRoles(policy, 'command');
   const items = [];
   for (const item of input.proposals ?? []) {
     const issue = await getIssue(context.issue_project, Number(item.issue_iid));
@@ -194,6 +196,23 @@ export async function writebackTriage(options) {
       items.push({ issue_iid: issue.iid, status: 'noop', reason: 'type_already_present' });
       continue;
     }
+    const validation = validateProposal(item.proposal, { source_hash: currentHash });
+    if (!validation.ok) {
+      items.push({ issue_iid: issue.iid, status: 'conflict', reason: 'proposal_invalid' });
+      continue;
+    }
+    const expectedHash = proposalHash(item.proposal, {
+      source_hash: item.source_hash,
+      model_profile: item.model_profile,
+    });
+    if (!item.proposal_hash || expectedHash !== item.proposal_hash) {
+      items.push({
+        issue_iid: issue.iid,
+        status: 'conflict',
+        reason: 'proposal_hash_mismatch',
+      });
+      continue;
+    }
     if (options.dry_run) {
       items.push({
         issue_iid: issue.iid,
@@ -202,7 +221,11 @@ export async function writebackTriage(options) {
       });
       continue;
     }
-    const notes = await listIssueNotes(context.issue_project, issue.iid);
+    const notes = await annotateIssueNotes(
+      context.issue_project,
+      await listIssueNotes(context.issue_project, issue.iid),
+      allowedRoles,
+    );
     if (parseTriageProposals(notes).some((entry) => entry.proposal_hash === item.proposal_hash)) {
       items.push({ issue_iid: issue.iid, status: 'noop', proposal_hash: item.proposal_hash });
       continue;

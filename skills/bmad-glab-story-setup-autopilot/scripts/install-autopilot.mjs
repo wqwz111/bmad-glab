@@ -54,8 +54,8 @@ function assertSafeTarget(root, relativePath) {
   let cursor = rootReal;
   for (let index = 0; index < parts.length; index += 1) {
     cursor = path.join(cursor, parts[index]);
-    if (!existsSync(cursor)) break;
-    const stat = lstatSync(cursor);
+    const stat = lstatSync(cursor, { throwIfNoEntry: false });
+    if (!stat) break;
     if (stat.isSymbolicLink()) {
       throw new CliError(`refusing symlink target: ${relativePath}`, {
         code: 'unsafe_path',
@@ -71,6 +71,12 @@ function assertSafeTarget(root, relativePath) {
     }
     if (index < parts.length - 1 && !stat.isDirectory()) {
       throw new CliError(`parent path is not a directory: ${relativePath}`, {
+        code: 'unsafe_path',
+        exitCode: 2,
+      });
+    }
+    if (index === parts.length - 1 && !stat.isFile()) {
+      throw new CliError(`target is not a regular file: ${relativePath}`, {
         code: 'unsafe_path',
         exitCode: 2,
       });
@@ -190,30 +196,100 @@ export async function installAutopilot({
     ? readFileSync(path.join(root, policyPath), 'utf8')
     : null;
   const currentEnabled = policyEnabled(currentPolicy);
-  let desiredPolicy = disabled ? disabledPolicy() : readFileSync(POLICY_SOURCE, 'utf8');
-  if (enable && currentPolicy && currentEnabled === false) {
-    desiredPolicy = setPolicyEnabled(currentPolicy, true);
-  } else if (disabled && currentPolicy) {
-    desiredPolicy = setPolicyEnabled(currentPolicy, false);
+  let desiredPolicy;
+  if (currentPolicy !== null) {
+    if (disabled) desiredPolicy = setPolicyEnabled(currentPolicy, false);
+    else if (enable) desiredPolicy = setPolicyEnabled(currentPolicy, true);
+    else desiredPolicy = currentPolicy;
+  } else {
+    desiredPolicy = disabled ? disabledPolicy() : readFileSync(POLICY_SOURCE, 'utf8');
   }
   const effectiveDisabled = disabled || (currentEnabled === false && !enable);
   if (check) {
-    const installed = currentPolicy === readFileSync(POLICY_SOURCE, 'utf8');
-    const ciExists = existsSync(path.join(root, '.gitlab/bmad-glab/ci/bmad-glab.yml'));
+    const policyDrift = [];
+    if (currentPolicy === null) {
+      policyDrift.push({ path: policyPath, action: 'missing', reason: 'policy_missing' });
+    } else {
+      let parsed = null;
+      try {
+        parsed = parseToml(currentPolicy);
+      } catch {
+        policyDrift.push({ path: policyPath, action: 'drift', reason: 'policy_invalid' });
+      }
+      if (parsed && disabled && parsed.enabled !== false) {
+        policyDrift.push({ path: policyPath, action: 'drift', reason: 'policy_not_disabled' });
+      }
+      if (parsed && enable && parsed.enabled !== true) {
+        policyDrift.push({ path: policyPath, action: 'drift', reason: 'policy_not_enabled' });
+      }
+    }
+    if (effectiveDisabled) {
+      return {
+        ok: policyDrift.length === 0,
+        mode: 'check',
+        policy: {
+          path: policyPath,
+          action: currentPolicy === null ? 'missing' : policyDrift.length ? 'drift' : 'present',
+        },
+        ci_template: { action: 'skipped_disabled' },
+        runtime: { action: 'skipped_disabled' },
+        root_ci: { action: 'skipped_disabled' },
+        disabled: true,
+        conflicts: policyDrift,
+        files: policyDrift,
+      };
+    }
+    const checkFiles = [
+      ['.gitlab/bmad-glab/ci/bmad-glab.yml', readFileSync(CI_SOURCE, 'utf8')],
+      ['.gitlab/bmad-glab/scripts/webhook-relay.mjs', readFileSync(RELAY_SOURCE, 'utf8')],
+    ];
+    for (const sourceFile of listFiles(SKILLS_ROOT)) {
+      const relative = path
+        .join('.gitlab/bmad-glab/skills', path.relative(SKILLS_ROOT, sourceFile))
+        .split(path.sep)
+        .join('/');
+      checkFiles.push([relative, readFileSync(sourceFile, 'utf8')]);
+    }
+    const drift = [...policyDrift];
+    for (const [relative, expected] of checkFiles) {
+      const file = path.join(root, relative);
+      if (!existsSync(file)) {
+        drift.push({ path: relative, action: 'missing' });
+      } else if (readFileSync(file, 'utf8') !== expected) {
+        drift.push({ path: relative, action: 'drift' });
+      }
+    }
+    const rootCiFile = path.join(root, '.gitlab-ci.yml');
+    const rootIncluded =
+      existsSync(rootCiFile) &&
+      readFileSync(rootCiFile, 'utf8').includes('.gitlab/bmad-glab/ci/bmad-glab.yml');
+    if (!rootIncluded) {
+      drift.push({
+        path: '.gitlab-ci.yml',
+        action: existsSync(rootCiFile) ? 'drift' : 'missing',
+      });
+    }
     return {
-      ok: true,
+      ok: drift.length === 0,
       mode: 'check',
-      policy: { path: policyPath, action: installed ? 'present' : 'missing_or_different' },
-      ci_template: { path: '.gitlab/bmad-glab/ci/bmad-glab.yml', present: ciExists },
-      disabled: currentEnabled === false,
-      conflicts: installed ? [] : [{ path: policyPath, action: 'kept', reason: 'content_differs' }],
-      files,
+      policy: {
+        path: policyPath,
+        action: currentPolicy === null ? 'missing' : policyDrift.length ? 'drift' : 'present',
+      },
+      ci_template: {
+        path: '.gitlab/bmad-glab/ci/bmad-glab.yml',
+        present: existsSync(path.join(root, '.gitlab/bmad-glab/ci/bmad-glab.yml')),
+      },
+      root_ci: { path: '.gitlab-ci.yml', present: rootIncluded },
+      disabled: false,
+      conflicts: drift,
+      files: drift,
     };
   }
   const effectiveOptions = { force, dryRun };
   const policyAction = await updateFile(root, policyPath, desiredPolicy, {
     ...effectiveOptions,
-    force: force || disabled || enable,
+    force: disabled || enable,
     conflicts,
     files,
   });

@@ -194,7 +194,7 @@ export function createTempProject({
     path.join(epic, 'epic-demo.md'),
     '---\ntracker_id: "41"\nremote: "https://gitlab.example.com/' +
       issueProject +
-      '/-/issues/41"\ntracker_status: "backlog"\ntype: epic\ntitle: "Demo epic"\nparent: "initiative-demo"\ncovers: []\nokrs: []\ninvariants: []\nsources: []\ncompanions: []\nafter: []\nrefined: true\nrisk: medium\n---\n\n# Demo epic\n\n## Requirements\n\n- Demo requirement.\n',
+      '/-/issues/41"\ntracker_status: "backlog"\norigin: "planned_issue"\nadmitted_at: "2027-01-01T00:00:00Z"\nadmitted_from_hash: "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"\ntype: epic\ntitle: "Demo epic"\nparent: "initiative-demo"\ncovers: []\nokrs: []\ninvariants: []\nsources: []\ncompanions: []\nafter: []\nrefined: true\nrisk: medium\n---\n\n# Demo epic\n\n## Requirements\n\n- Demo requirement.\n',
   );
   writeFileSync(
     path.join(tickets, 'tickets.toml'),
@@ -210,7 +210,7 @@ export function createTempProject({
       issueProject +
       '/-/issues/' +
       trackerId +
-      '"\nid: 1\ntype: story\ntitle: ' +
+      '"\nid: 1\norigin: "planned_issue"\nadmitted_at: "2027-01-01T00:00:00Z"\nadmitted_from_hash: "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"\ntype: story\ntitle: ' +
       JSON.stringify(issueTitle) +
       '\nparent: "epic-demo"\ncovers: []\nokrs: []\ninvariants: []\ncontext: []\nafter: []\nassignee: "maintainer"\nrefined: true\nhitl: false\nrisk: "medium"\n---\n\n# ' +
       issueTitle +
@@ -223,6 +223,9 @@ export function createTempProject({
   git(root, 'commit', '-m', 'chore: initialize fixture');
   const bare = `${root}-remote.git`;
   execFileSync('git', ['init', '--bare', '--initial-branch=main', bare], {
+    stdio: 'ignore',
+  });
+  execFileSync('git', ['--git-dir', bare, 'config', 'receive.advertisePushOptions', 'true'], {
     stdio: 'ignore',
   });
   git(root, 'remote', 'add', 'origin', `https://gitlab.example.com/${effectiveCodeProject}.git`);

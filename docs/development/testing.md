@@ -36,12 +36,15 @@ node scripts/release-check.mjs
 | Feedback 收集/分析/接纳 | feedback-acceptance.test.mjs |
 | Consume、review 阶段、auto-merge | autopilot-consume.test.mjs |
 | 安装器与 webhook relay | installer.test.mjs、webhook-release.test.mjs |
+| 安全硬化、TEA/CI/token 边界与跨模块回归 | hardening.test.mjs |
 
 ## TEA 4.10.3 门禁
 
-验证器：skills/bmad-glab-story-context/scripts/validate-tea-gate.mjs。它检查版本、必需 TEA skills、modules.tea.test_artifacts 真实路径 containment、trace/gate-decision 的 collection_status、gate_status、source SHA、target id、runKey、criteria 与 blockers。Autopilot 路径拒绝 WAIVED。
+验证器：skills/bmad-glab-story-context/scripts/validate-tea-gate.mjs。它检查版本、bmod-tea 与必需 TEA skills、modules.tea.test_artifacts 真实路径 containment、trace summary（schema 0.3.0）与 gate-decision（schema 0.1.0）的 collection_status、gate_status、gate_basis、source SHA、target type/id、runKey、criteria、gate_policy 与 blockers。traceability matrix 必须具备匹配的 frontmatter 与 Gate Decision: PASS；test-design 必须是最终产物并排除 progress checkpoint；test-review 的 Decision 前后 Recommendation 必须一致且为 Approve/Approve with Comments；stage/trace 文件拒绝 symlink 与越界。Autopilot 路径拒绝 WAIVED。
 
 产物保存于 _bmad-output/test-artifacts/test-design/、test-review/ 与 trace/。
+
+测试默认超时为 30 秒（vitest.config.mjs），用于容纳真实临时仓库、多个 uv/glab 子进程与 fake Codex 全链路测试；超时不会放宽任何断言。
 
 ## 未在线验证的边界
 

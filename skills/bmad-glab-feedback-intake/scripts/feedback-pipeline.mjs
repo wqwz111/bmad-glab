@@ -1,10 +1,15 @@
 #!/usr/bin/env node
-import { readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
-import { loadPolicy, validatePolicy } from '../../bmad-glab-autopilot/scripts/intake-core.mjs';
+import {
+  loadPolicy,
+  trustedRoles,
+  validatePolicy,
+} from '../../bmad-glab-autopilot/scripts/intake-core.mjs';
 import {
   addIssueNote,
+  annotateIssueNotes,
   CliError,
   getIssue,
   listIssueNotes,
@@ -13,11 +18,16 @@ import {
   runCliMain,
   updateIssue,
 } from '../../bmad-glab-gitlab-ops/scripts/gitlab-core.mjs';
-import { assertIsolatedAnalysisEnv, runModelAnalysis } from './feedback-analysis.mjs';
+import {
+  assertIsolatedAnalysisEnv,
+  modelKeyEnvNames,
+  runModelAnalysis,
+} from './feedback-analysis.mjs';
 import {
   buildUntrustedEnvelope,
   FEEDBACK_STATUS_LABELS,
   labelsAfterFeedbackStatus,
+  proposalHash,
   resolveFeedbackAuthorRole,
   sourceHash,
   validateProposal,
@@ -87,7 +97,12 @@ export async function collectFeedback(options) {
     };
   }
   const allIssues = await listIssues(context.issue_project, { state: 'opened' });
-  const feedbackIssues = allIssues.filter((issue) => feedbackLabels(issue).length > 0);
+  const feedbackIssues = allIssues.filter(
+    (issue) =>
+      feedbackLabels(issue).length > 0 ||
+      /<!--\s*bmad-glab:feedback-template=/.test(String(issue.description ?? '')) ||
+      templateMatches(issue.description, external.templates).length > 0,
+  );
   const perAuthor = new Map();
   for (const issue of feedbackIssues) {
     const id = issue.author?.id ?? 'unknown';
@@ -121,7 +136,10 @@ export async function collectFeedback(options) {
     }
     const comments = await listIssueNotes(context.issue_project, issue.iid);
     const envelope = buildUntrustedEnvelope(issue, comments, policy);
-    const profileName = policy.models?.roles?.feedback_analysis ?? '';
+    const profileName =
+      policy.intake?.external_feedback?.analysis?.model_profile ??
+      policy.models?.roles?.feedback_analysis ??
+      '';
     const profile = policy.models?.profiles?.[profileName] ?? {};
     const templateIds = templateMatches(issue.description, external.templates);
     candidates.push({
@@ -214,9 +232,7 @@ export async function analyzeFeedback(options) {
 }
 
 export async function writebackFeedback(options) {
-  const modelKeyEnvs = Object.keys(process.env).filter((key) =>
-    /(?:DEEPSEEK|OPENAI|ANTHROPIC|GEMINI|EXTERNAL_FEEDBACK|TRIAGE)_API_KEY$/.test(key),
-  );
+  const modelKeyEnvs = modelKeyEnvNames(process.env);
   if (modelKeyEnvs.length > 0) {
     throw new CliError(`writeback must not receive model keys: ${modelKeyEnvs.join(',')}`, {
       code: 'isolation_failed',
@@ -230,6 +246,12 @@ export async function writebackFeedback(options) {
     projectRoot: options.project_root,
     allowUnconfigured: false,
   });
+  const policyPath =
+    options.policy ?? path.join(context.project_root, '_bmad/custom/glab-intake.toml');
+  const policy = existsSync(policyPath) ? loadPolicy(policyPath) : {};
+  const allowedRoles = existsSync(policyPath)
+    ? trustedRoles(policy, 'command')
+    : new Set(['owner', 'maintainer']);
   const items = [];
   for (const item of input.proposals ?? []) {
     if (options.dry_run) {
@@ -251,7 +273,23 @@ export async function writebackFeedback(options) {
       items.push({ issue_iid: item.issue_iid, status: 'skipped', reason: 'proposal_invalid' });
       continue;
     }
-    const notes = await listIssueNotes(context.issue_project, issue.iid);
+    const expectedHash = proposalHash(item.proposal, {
+      source_hash: item.source_hash,
+      model_profile: item.model_profile,
+    });
+    if (!item.proposal_hash || expectedHash !== item.proposal_hash) {
+      items.push({
+        issue_iid: issue.iid,
+        status: 'conflict',
+        reason: 'proposal_hash_mismatch',
+      });
+      continue;
+    }
+    const notes = await annotateIssueNotes(
+      context.issue_project,
+      await listIssueNotes(context.issue_project, issue.iid),
+      allowedRoles,
+    );
     const existing = parseProposalComments(notes).some(
       (entry) => entry.valid && entry.proposal_hash === item.proposal_hash,
     );

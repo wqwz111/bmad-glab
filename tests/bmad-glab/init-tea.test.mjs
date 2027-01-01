@@ -23,6 +23,7 @@ function makeTeaRoot(version = '4.10.3') {
     `[bmod]\ncode = "tea"\nversion = "${version}"\n`,
   );
   for (const skill of [
+    'bmod-tea',
     'bmad-tea-test-design',
     'bmad-tea-automate',
     'bmad-tea-test-review',
@@ -42,27 +43,53 @@ function writeGateArtifacts(
   const trace = path.join(root, '_bmad-output/test-artifacts/trace');
   mkdirSync(trace, { recursive: true });
   const summary = {
+    schema_version: '0.3.0',
     collection_status: 'COLLECTED',
     gate_status: status,
+    gate_basis: 'priority_thresholds',
     source_sha: sha,
     runKey,
-    target: { id: story },
+    target: { type: 'story', id: story },
     blockers: [],
     gate_criteria: { p0_status: 'MET', p1_status: 'MET', overall_status: 'MET' },
     coverage: { inventory: { covered: 2, total: 2, pct: 100 } },
   };
   const decision = {
+    schema_version: '0.1.0',
     collection_status: 'COLLECTED',
     gate_status: status,
+    gate_basis: 'priority_thresholds',
     source_sha: sha,
     runKey,
-    target: { id: story },
+    target: { type: 'story', id: story },
     blockers: [],
+    p0_status: 'MET',
+    p1_status: 'MET',
+    overall_status: 'MET',
     critical_open: 0,
+    gate_policy: { p0_required: 100, p1_target: 90, p1_minimum: 80, overall_minimum: 80 },
   };
   writeFileSync(path.join(trace, `e2e-trace-summary-${runKey}.json`), JSON.stringify(summary));
   writeFileSync(path.join(trace, `gate-decision-${runKey}.json`), JSON.stringify(decision));
-  writeFileSync(path.join(trace, `traceability-matrix-${runKey}.md`), '# Trace\n');
+  writeFileSync(
+    path.join(trace, `traceability-matrix-${runKey}.md`),
+    `---\nrunKey: "${runKey}"\ntargetId: "${story}"\n---\n\n# Trace\n\n${sha}\n${runKey}\n\n## Gate Decision: ${status}\n`,
+  );
+  for (const [directory, prefix] of [
+    ['test-design', 'test-design'],
+    ['automate', 'automate'],
+    ['test-review', 'test-review'],
+  ]) {
+    const dir = path.join(root, '_bmad-output/test-artifacts', directory);
+    mkdirSync(dir, { recursive: true });
+    const body =
+      directory === 'test-design'
+        ? `---\nworkflowStatus: completed\n---\n\n# Test Design\n`
+        : directory === 'test-review'
+          ? `# Test Review\n\n## Executive Summary\n\n**Recommendation**: Approve\n\n## Decision\n\n**Recommendation**: Approve\n`
+          : `# ${directory}\n`;
+    writeFileSync(path.join(dir, `${prefix}-${runKey}.md`), body);
+  }
 }
 
 describe('Story Init issue-first validation and default installer', () => {

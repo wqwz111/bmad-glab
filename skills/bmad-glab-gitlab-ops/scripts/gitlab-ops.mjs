@@ -16,6 +16,7 @@ import {
   listIssues,
   parseGitLabProjectRef,
   projectDisplay,
+  redactSensitive,
   resolveRepositoryContext,
   runCliMain,
   sameProject,
@@ -109,6 +110,22 @@ function readBody(options) {
   return '';
 }
 
+function sanitizeCommentBody(raw) {
+  const redacted = redactSensitive(raw, process.env);
+  const cleaned = Array.from(redacted, (char) => {
+    const code = char.codePointAt(0);
+    if (code === 9 || code === 10 || code === 13) return char;
+    return code <= 31 || (code >= 127 && code <= 159) ? '?' : char;
+  })
+    .join('')
+    .trim();
+  const limit = 60_000;
+  if (Array.from(cleaned).length <= limit) return cleaned;
+  const suffix = '\n\n…（评论已截断）';
+  const keep = Math.max(1, limit - Array.from(suffix).length);
+  return `${Array.from(cleaned).slice(0, keep).join('').trimEnd()}${suffix}`;
+}
+
 function baseReport(context, action) {
   return {
     ok: true,
@@ -170,6 +187,7 @@ async function ensureIssueRef(options, context) {
     description,
     labels: [...labels].join(','),
   };
+  if (options.assignee_id) payload.assignee_ids = [parseIid(options.assignee_id, 'assignee ID')];
   const plan = { project: projectDisplay(context.issue_project), payload };
   if (options.dry_run) {
     return { ...baseReport(context, 'ensure-issue-ref'), existing: false, dry_run: true, plan };
@@ -178,11 +196,11 @@ async function ensureIssueRef(options, context) {
     const { milestone } = await ensureMilestone(context.issue_project, options.milestone);
     payload.milestone_id = milestone.id;
   }
-  if (options.assignee_id) payload.assignee_ids = [parseIid(options.assignee_id, 'assignee ID')];
   const created = await createIssue(context.issue_project, payload);
   return {
     ...baseReport(context, 'ensure-issue-ref'),
     existing: false,
+    plan,
     issue: {
       iid: created.iid,
       title: created.title,
@@ -233,6 +251,12 @@ async function linkIssuesAction(options, context) {
     });
   }
   const linkType = options.link_type ?? 'relates_to';
+  if (!['relates_to', 'blocks', 'is_blocked_by'].includes(linkType)) {
+    throw new CliError(`unsupported issue link type: ${linkType}`, {
+      code: 'link_type_invalid',
+      exitCode: 2,
+    });
+  }
   const plan = {
     project: projectDisplay(context.issue_project),
     issue_iid: iid,
@@ -264,6 +288,7 @@ async function milestoneAction(options, context) {
   return {
     ...baseReport(context, 'ensure-milestone'),
     created: result.created,
+    plan,
     milestone: {
       id: result.milestone.id,
       iid: result.milestone.iid,
@@ -292,7 +317,10 @@ async function mrChecksAction(options, context) {
       });
     }
   }
-  const report = await checkMergeRequestCi(context.code_project, mr, { waitSeconds });
+  const report = await checkMergeRequestCi(context.code_project, mr, {
+    waitSeconds,
+    expectedHead: options.assert_head,
+  });
   return {
     ...baseReport(context, 'mr-checks'),
     ...report,
@@ -301,7 +329,7 @@ async function mrChecksAction(options, context) {
 }
 
 async function commentAction(options, context) {
-  const body = readBody(options);
+  const body = sanitizeCommentBody(readBody(options));
   if (!body.trim()) {
     throw new CliError('comment body is required', { code: 'argument_invalid', exitCode: 2 });
   }
@@ -317,9 +345,35 @@ async function commentAction(options, context) {
     `${target} IID`,
   );
   const project = target === 'issue' ? context.issue_project : context.code_project;
-  const plan = { target, project: projectDisplay(project), iid, body_chars: body.length };
+  const expectedHead =
+    target === 'merge_request' ? String(requireOption(options, 'expected_head')) : '';
+  if (target === 'merge_request') {
+    const current = await getMergeRequest(context.code_project, iid);
+    if (!current?.sha || current.sha !== expectedHead) {
+      throw new CliError('MR head SHA does not match --expected-head', {
+        code: 'mr_head_mismatch',
+        exitCode: 2,
+      });
+    }
+  }
+  const plan = {
+    target,
+    project: projectDisplay(project),
+    iid,
+    body_chars: body.length,
+    ...(expectedHead ? { expected_head: expectedHead } : {}),
+  };
   if (options.dry_run) {
     return { ...baseReport(context, 'comment'), dry_run: true, plan };
+  }
+  if (target === 'merge_request') {
+    const current = await getMergeRequest(context.code_project, iid);
+    if (!current?.sha || current.sha !== expectedHead) {
+      throw new CliError('MR head SHA changed before comment write', {
+        code: 'mr_head_changed',
+        exitCode: 2,
+      });
+    }
   }
   const note =
     target === 'issue'
@@ -352,26 +406,46 @@ export async function runGitLabOps(argv = process.argv.slice(2)) {
     projectRoot: options.project_root,
     allowUnconfigured: false,
   });
-  assertProjectFlag(options.repo, context.code_project);
+  const codeAction = action === 'mr-checks' || (action === 'comment' && Boolean(options.mr));
+  assertProjectFlag(options.repo, codeAction ? context.code_project : context.issue_project);
   assertProjectFlag(options.project, context.issue_project);
+  let result;
   switch (action) {
     case 'find-issue':
-      return findIssue(options, context);
+      result = await findIssue(options, context);
+      break;
     case 'ensure-issue-ref':
-      return ensureIssueRef(options, context);
+      result = await ensureIssueRef(options, context);
+      break;
     case 'update-status':
-      return updateStatusAction(options, context);
+      result = await updateStatusAction(options, context);
+      break;
     case 'link-issues':
-      return linkIssuesAction(options, context);
+      result = await linkIssuesAction(options, context);
+      break;
     case 'ensure-milestone':
-      return milestoneAction(options, context);
+      result = await milestoneAction(options, context);
+      break;
     case 'mr-checks':
-      return mrChecksAction(options, context);
+      result = await mrChecksAction(options, context);
+      break;
     case 'comment':
-      return commentAction(options, context);
+      result = await commentAction(options, context);
+      break;
     default:
       throw new CliError(`unknown action: ${action}`, { code: 'action_invalid', exitCode: 2 });
   }
+  const output = {
+    schema_version: 1,
+    dry_run: Boolean(options.dry_run),
+    ...result,
+  };
+  if (output.ok && !output.dry_run) {
+    if (action === 'ensure-issue-ref') output.executed = !output.existing;
+    else if (action === 'ensure-milestone') output.executed = output.created === true;
+    else if (['update-status', 'link-issues', 'comment'].includes(action)) output.executed = true;
+  }
+  return output;
 }
 
 const invokedPath = process.argv[1] ? pathToFileURL(resolve(process.argv[1])).href : '';

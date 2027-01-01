@@ -43,8 +43,8 @@ codeProject：CI_PROJECT_PATH + CI_SERVER_HOST，否则 git config remote.origin
 | 变量 | 适用范围 | 禁止事项 |
 | --- | --- | --- |
 | BMAD_GITLAB_ISSUE_TOKEN | issueProject issue/note/label/milestone/link | 不授予代码写权限；不注入模型/代码 checkout |
-| BMAD_GITLAB_CODE_TOKEN | codeProject MR/pipeline/仓库 | 不写入 issueProject |
-| BMAD_GITLAB_SYNC_TOKEN | 工单镜像提交推送 | 不进入模型上下文或 issue 操作 |
+| BMAD_GITLAB_CODE_TOKEN | codeProject MR/pipeline/仓库，含 GitLab CI story 分支推送 | 不写入 issueProject |
+| BMAD_GITLAB_SYNC_TOKEN | 工单镜像提交推送（write_repository） | 不进入模型上下文或 issue 操作 |
 | BMAD_GLAB_TRIGGER_TOKEN | relay 触发代码项目 pipeline | 不用于读写 issue |
 | BMAD_RELAY_SECRET | webhook 验签 | 不写入仓库 |
 

@@ -23,6 +23,8 @@ const VERSION_SPECS = [
 const REQUIRED_CHECKS = [
   ['npm run check', 'npm', ['run', 'check']],
   ['npm test', 'npm', ['test']],
+  ['npm run test:host-compat', 'npm', ['run', 'test:host-compat']],
+  ['node scripts/host-adapter-contract.mjs', 'node', ['scripts/host-adapter-contract.mjs']],
   [
     'uv run _bmad/scripts/resolve_config.py --project-root . --check',
     'uv',
@@ -37,6 +39,31 @@ const REQUIRED_CHECKS = [
       '--strict',
       '--policy',
       'skills/bmad-glab-autopilot/assets/glab-intake.toml',
+    ],
+  ],
+  [
+    'uv run _bmad/method/scripts/tickets.py --project-root . status _bmad-output/initiative-bmad-glab',
+    'uv',
+    [
+      'run',
+      '_bmad/method/scripts/tickets.py',
+      '--project-root',
+      '.',
+      'status',
+      '_bmad-output/initiative-bmad-glab',
+    ],
+  ],
+  [
+    'node skills/bmad-glab-story-context/scripts/validate-tea-gate.mjs --project-root . --story 4.3 --run-key story-4.3',
+    'node',
+    [
+      'skills/bmad-glab-story-context/scripts/validate-tea-gate.mjs',
+      '--project-root',
+      '.',
+      '--story',
+      '4.3',
+      '--run-key',
+      'story-4.3',
     ],
   ],
 ];

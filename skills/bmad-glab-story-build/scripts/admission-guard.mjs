@@ -1,6 +1,8 @@
 #!/usr/bin/env node
+import { existsSync } from 'node:fs';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
+import { loadPolicy, typeMatches } from '../../bmad-glab-autopilot/scripts/intake-core.mjs';
 import {
   CliError,
   getIssue,
@@ -10,6 +12,7 @@ import {
   runCliMain,
   runSubprocess,
   sameProject,
+  statusTickets,
 } from '../../bmad-glab-gitlab-ops/scripts/gitlab-core.mjs';
 
 function parseArgs(argv) {
@@ -73,7 +76,7 @@ export async function checkAdmission({ projectRoot, ticketRef }) {
     });
   }
   const status = await ticketsCli(context.project_root, ['status']);
-  const duplicates = (status.tickets ?? []).filter(
+  const duplicates = statusTickets(status).filter(
     (row) => String(row.tracker_id ?? '') === trackerId,
   );
   if (duplicates.length > 1) {
@@ -98,16 +101,21 @@ export async function checkAdmission({ projectRoot, ticketRef }) {
       details: { tracker_id: trackerId, state: issue.state },
     });
   }
-  const typeLabels = new Set(
-    (issue.labels ?? [])
-      .map((label) => String(label).toLowerCase())
-      .filter((label) => ['epic', 'story', 'spike', 'bug'].includes(label)),
-  );
-  if (typeLabels.size !== 1) {
+  const policyPath = path.join(context.project_root, '_bmad/custom/glab-intake.toml');
+  const policy = existsSync(policyPath) ? loadPolicy(policyPath) : {};
+  const matchedTypes = typeMatches(issue.labels ?? [], policy);
+  if (matchedTypes.length !== 1) {
     throw new CliError('live GitLab issue must have exactly one BMAD type label', {
       code: 'admission_type_invalid',
       exitCode: 2,
-      details: { tracker_id: trackerId, labels: [...typeLabels] },
+      details: { tracker_id: trackerId, types: matchedTypes, labels: issue.labels ?? [] },
+    });
+  }
+  if (String(found.type ?? '').toLowerCase() !== matchedTypes[0]) {
+    throw new CliError('live GitLab issue type does not match the local ticket type', {
+      code: 'admission_type_mismatch',
+      exitCode: 2,
+      details: { tracker_id: trackerId, local_type: found.type ?? '', issue_type: matchedTypes[0] },
     });
   }
   return {

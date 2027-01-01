@@ -3,6 +3,12 @@ import { mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { describe, expect, it } from 'vitest';
+import { assertIsolatedAnalysisEnv } from '../../skills/bmad-glab-feedback-intake/scripts/feedback-analysis.mjs';
+import {
+  proposalHash,
+  sourceHash,
+} from '../../skills/bmad-glab-feedback-intake/scripts/feedback-core.mjs';
+import { renderProposalComment } from '../../skills/bmad-glab-feedback-intake/scripts/feedback-proposal.mjs';
 import { addIssue, createTempProject, REPO_ROOT } from '../fixtures/gitlab-fixture.mjs';
 
 const PIPELINE = path.join(
@@ -83,6 +89,21 @@ function setupFeedbackFixture() {
 }
 
 describe('external feedback pipeline and explicit acceptance', () => {
+  it('rejects arbitrary custom model API keys in isolated analysis and writeback contexts', () => {
+    expect(() =>
+      assertIsolatedAnalysisEnv(
+        { PATH: '/usr/bin', CUSTOM_API_KEY: 'custom-secret' },
+        'EXTERNAL_FEEDBACK_API_KEY',
+      ),
+    ).toThrow(/not isolated/);
+    expect(() =>
+      assertIsolatedAnalysisEnv(
+        { PATH: '/usr/bin', BMAD_RELAY_SECRET: 'relay-secret' },
+        'EXTERNAL_FEEDBACK_API_KEY',
+      ),
+    ).toThrow(/not isolated/);
+  });
+
   it('collects, isolates model analysis, validates proposal, and writes back without accepting', () => {
     const { fixture, policyPath } = setupFeedbackFixture();
     const work = mkdtempSync(path.join(tmpdir(), 'bmad-feedback-'));
@@ -271,4 +292,60 @@ describe('external feedback pipeline and explicit acceptance', () => {
     expect(duplicate.status).toBe(2);
     expect(JSON.parse(duplicate.stdout).error).toBe('duplicate_tracker_id');
   });
+
+  it('materializes an explicit epic acceptance with syncable remote and status fields', () => {
+    const { fixture } = setupFeedbackFixture();
+    const state = fixture.glab.readState();
+    const project = state.projects['gitlab.example.com/platform/issue-tracker'];
+    const issue = project.issues['43'];
+    const source = sourceHash(issue.title, issue.description);
+    const rendered = renderProposalComment(proposal(), {
+      source_hash: source,
+      model_profile: 'feedback',
+    });
+    expect(rendered.hash).toBe(
+      proposalHash(proposal(), { source_hash: source, model_profile: 'feedback' }),
+    );
+    project.notes['43'] = [
+      {
+        id: 1,
+        body: rendered.body,
+        author: { id: 1, username: 'maintainer' },
+        created_at: '2027-01-01T02:00:00Z',
+      },
+      {
+        id: 2,
+        body: '/bmad accept-feedback bug',
+        author: { id: 1, username: 'maintainer' },
+        created_at: '2027-01-01T03:00:00Z',
+      },
+    ];
+    fixture.glab.writeState(state);
+    const accepted = spawnSync(
+      process.execPath,
+      [
+        ACCEPT,
+        'accept',
+        '--project-root',
+        fixture.root,
+        '--issue',
+        '43',
+        '--type',
+        'bug',
+        '--epic',
+        'epic-demo',
+      ],
+      { cwd: fixture.root, env: safeGlabEnv(fixture), encoding: 'utf8' },
+    );
+    expect(accepted.status, accepted.stderr || accepted.stdout).toBe(0);
+    const report = JSON.parse(accepted.stdout);
+    expect(report.local_file).toBe(
+      '_bmad-output/initiative-demo/tickets/epic-demo/tickets/bug-issue-43.md',
+    );
+    const leaf = readFileSync(path.join(fixture.root, report.local_file), 'utf8');
+    expect(leaf).toContain(
+      'remote: "https://gitlab.example.com/platform/issue-tracker/-/issues/43"',
+    );
+    expect(leaf).toContain('tracker_status: "backlog"');
+  }, 30000);
 });

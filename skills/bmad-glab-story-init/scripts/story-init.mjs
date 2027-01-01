@@ -12,6 +12,7 @@ import {
   runCliMain,
   runSubprocess,
   sameProject,
+  statusTickets,
 } from '../../bmad-glab-gitlab-ops/scripts/gitlab-core.mjs';
 
 const SKILL_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
@@ -152,7 +153,7 @@ export async function runStoryInit(argv = process.argv.slice(2)) {
     };
   }
   const status = await runTickets(context.project_root, ['status']);
-  const formal = status.tickets ?? [];
+  const formal = statusTickets(status);
   if (formal.length === 0) {
     throw new CliError('ticket tree has no formal tickets', { code: 'tickets_empty', exitCode: 2 });
   }
@@ -175,7 +176,6 @@ export async function runStoryInit(argv = process.argv.slice(2)) {
     const text = readFileSync(file, 'utf8');
     const trackerId = frontmatterField(text, 'tracker_id');
     const remote = frontmatterField(text, 'remote');
-    if (!trackerId && !remote) continue;
     await validateMapping(
       {
         tracker_id: trackerId,

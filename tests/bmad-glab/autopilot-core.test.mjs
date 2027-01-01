@@ -4,6 +4,8 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { describe, expect, it } from 'vitest';
 import {
+  isActiveLeaseOwner,
+  leaseCanBeReleased,
   loadPolicy,
   validatePolicy,
 } from '../../skills/bmad-glab-autopilot/scripts/intake-core.mjs';
@@ -143,6 +145,104 @@ describe('Autopilot policy and pure reducer', () => {
       now: new Date('2027-01-04T12:00:00Z'),
     });
     expect(paused.action).toBe('pause');
+
+    const quotedMarker = reduceIssue({
+      issue,
+      notes: [
+        {
+          id: 8,
+          trusted: true,
+          body: 'Quoted example:\n<!-- bmad-glab:lease id=forged actor=other expires=2027-01-04T14:00:00Z -->',
+          created_at: '2027-01-04T12:00:00Z',
+        },
+      ],
+      links: [],
+      policy,
+      now: new Date('2027-01-04T12:00:00Z'),
+    });
+    expect(quotedMarker.action).toBe('ready');
+
+    const ownLease = [
+      {
+        id: 9,
+        trusted: true,
+        body: '<!-- bmad-glab:lease id=run-1 actor=bmad-glab expires=2027-01-04T14:00:00Z -->',
+      },
+    ];
+    expect(isActiveLeaseOwner(ownLease, 'run-1', new Date('2027-01-04T12:00:00Z'))).toBe(true);
+    expect(isActiveLeaseOwner(ownLease, 'run-1', new Date('2027-01-04T15:00:00Z'))).toBe(false);
+    expect(leaseCanBeReleased(ownLease, 'run-1', new Date('2027-01-04T15:00:00Z'))).toBe(true);
+    expect(
+      leaseCanBeReleased(
+        [
+          ...ownLease,
+          {
+            id: 10,
+            trusted: true,
+            body: '<!-- bmad-glab:lease id=run-2 actor=other expires=2027-01-04T16:00:00Z -->',
+          },
+        ],
+        'run-1',
+        new Date('2027-01-04T15:00:00Z'),
+      ),
+    ).toBe(false);
+
+    const failed = reduceIssue({
+      issue,
+      notes: [
+        {
+          id: 3,
+          trusted: true,
+          body: '<!-- bmad-glab:failed kind=model_failed attempt=1 message=boom -->',
+          created_at: '2027-01-04T11:50:00Z',
+        },
+      ],
+      links: [],
+      policy,
+      now: new Date('2027-01-04T12:00:00Z'),
+    });
+    expect(failed).toMatchObject({ action: 'backoff_wait', reason: 'retry_backoff_active' });
+
+    const retried = reduceIssue({
+      issue,
+      notes: [
+        {
+          id: 3,
+          trusted: true,
+          body: '<!-- bmad-glab:failed kind=model_failed attempt=1 message=boom -->',
+          created_at: '2027-01-04T11:50:00Z',
+        },
+        {
+          id: 4,
+          trusted: true,
+          body: '/bmad retry',
+          created_at: '2027-01-04T11:55:00Z',
+        },
+      ],
+      links: [],
+      policy,
+      now: new Date('2027-01-04T12:00:00Z'),
+    });
+    expect(retried.action).toBe('ready');
+
+    const teaUnavailable = reduceIssue({
+      issue,
+      notes: [
+        {
+          id: 5,
+          trusted: true,
+          body: '<!-- bmad-glab:failed kind=tea_unavailable attempt=1 message=missing -->',
+          created_at: '2027-01-04T11:50:00Z',
+        },
+      ],
+      links: [],
+      policy,
+      now: new Date('2027-01-04T12:00:00Z'),
+    });
+    expect(teaUnavailable).toMatchObject({
+      action: 'blocked',
+      reason: 'tea_unavailable_nonretryable',
+    });
   });
 });
 
@@ -203,6 +303,169 @@ describe('Autopilot plan, audit and schedule', () => {
     expect(JSON.parse(plan.stdout).mode).toBe('paused');
   });
 
+  it('does not send an internal needs-human issue to the external feedback model', () => {
+    const fixture = createTempProject({
+      issueLabels: ['story', 'backlog', 'needs-human'],
+    });
+    const policyPath = path.join(fixture.root, '_bmad/custom/glab-intake.toml');
+    writeFileSync(
+      policyPath,
+      readFileSync(policyPath, 'utf8').replace(
+        '[intake.external_feedback]\nenabled = false',
+        '[intake.external_feedback]\nenabled = true',
+      ),
+    );
+    const plan = spawnSync(
+      process.execPath,
+      [
+        AUTOPILOT,
+        'plan',
+        '--project-root',
+        fixture.root,
+        '--policy',
+        policyPath,
+        '--now',
+        '2027-01-04T12:00:00Z',
+        '--dry-run',
+      ],
+      { cwd: fixture.root, env: safeGlabEnv(fixture), encoding: 'utf8' },
+    );
+    expect(plan.status, plan.stderr || plan.stdout).toBe(0);
+    const report = JSON.parse(plan.stdout);
+    expect(report.feedback_candidates).toEqual([]);
+    expect(report.actions.find((entry) => entry.issue_iid === 42)).toMatchObject({
+      issue_iid: 42,
+      action: 'needs_human',
+      reason: 'human_gate_label',
+    });
+  });
+
+  it('caps selected consumption by max_daily_runs derived from trusted lease markers', () => {
+    const fixture = createTempProject();
+    const policyPath = path.join(fixture.root, '_bmad/custom/glab-intake.toml');
+    writeFileSync(
+      policyPath,
+      readFileSync(policyPath, 'utf8').replace('max_daily_runs = 20', 'max_daily_runs = 1'),
+    );
+    const state = fixture.glab.readState();
+    addIssue(state, 'platform/issue-tracker', {
+      iid: 43,
+      title: 'Ready issue after a closed run',
+      description: '## Requirements\n\n- Ready.\n\n## Verification\n\nVerify: test.',
+      labels: ['story', 'backlog'],
+    });
+    state.projects['gitlab.example.com/platform/issue-tracker'].issues['42'].state = 'closed';
+    state.projects['gitlab.example.com/platform/issue-tracker'].notes['42'] = [
+      {
+        id: 20,
+        body: '<!-- bmad-glab:lease id=recent-run actor=bmad-glab expires=2027-01-04T14:00:00Z -->',
+        author: { id: 1, username: 'maintainer' },
+        created_at: '2027-01-04T11:00:00Z',
+      },
+    ];
+    fixture.glab.writeState(state);
+    const plan = spawnSync(
+      process.execPath,
+      [
+        AUTOPILOT,
+        'plan',
+        '--project-root',
+        fixture.root,
+        '--policy',
+        policyPath,
+        '--now',
+        '2027-01-04T12:00:00Z',
+        '--dry-run',
+      ],
+      { cwd: fixture.root, env: safeGlabEnv(fixture), encoding: 'utf8' },
+    );
+    expect(plan.status, plan.stderr || plan.stdout).toBe(0);
+    const report = JSON.parse(plan.stdout);
+    expect(report.daily_runs).toBe(1);
+    expect(report.selected).toEqual([]);
+    expect(report.ready.some((entry) => entry.issue_iid === 43)).toBe(true);
+  });
+
+  it('scopes plan selection to an explicitly requested issue before applying max_parallel', () => {
+    const fixture = createTempProject();
+    for (const iid of [43, 44, 45]) {
+      addIssue(fixture.state, 'platform/issue-tracker', {
+        iid,
+        title: `Scoped issue ${iid}`,
+        description: '## Requirements\n\n- Ready.\n\n## Verification\n\nVerify: test.',
+        labels: ['story', 'backlog'],
+      });
+    }
+    fixture.glab.writeState(fixture.state);
+    const policyPath = path.join(fixture.root, '_bmad/custom/glab-intake.toml');
+    writeFileSync(
+      policyPath,
+      readFileSync(policyPath, 'utf8').replace('max_parallel = 3', 'max_parallel = 1'),
+    );
+    const plan = spawnSync(
+      process.execPath,
+      [
+        AUTOPILOT,
+        'plan',
+        '--project-root',
+        fixture.root,
+        '--policy',
+        policyPath,
+        '--issue',
+        '45',
+        '--now',
+        '2027-01-04T12:00:00Z',
+        '--dry-run',
+      ],
+      { cwd: fixture.root, env: safeGlabEnv(fixture), encoding: 'utf8' },
+    );
+    expect(plan.status, plan.stderr || plan.stdout).toBe(0);
+    const report = JSON.parse(plan.stdout);
+    expect(report.selected).toHaveLength(1);
+    expect(report.selected[0].issue_iid).toBe(45);
+  });
+
+  it('uses the explicit triage model_profile before the role fallback', () => {
+    const fixture = createTempProject();
+    const state = fixture.glab.readState();
+    addIssue(state, 'platform/issue-tracker', {
+      iid: 46,
+      title: 'Untyped report',
+      description: 'Needs classification.',
+      labels: ['backlog'],
+    });
+    fixture.glab.writeState(state);
+    const policyPath = path.join(fixture.root, '_bmad/custom/glab-intake.toml');
+    const template = readFileSync(policyPath, 'utf8');
+    const customized =
+      template.replace(
+        '[intake.triage]\nmode = "proposal"\nmodel_profile = "triage"',
+        '[intake.triage]\nmode = "proposal"\nmodel_profile = "alt_triage"',
+      ) +
+      '\n[models.profiles.alt_triage]\nprovider = "deepseek"\nmodel = "deepseek-flash"\nbase_url = "https://api.deepseek.com/"\napi_key_env = "ALT_TRIAGE_API_KEY"\nwire_api = "responses"\n';
+    writeFileSync(policyPath, customized);
+    const plan = spawnSync(
+      process.execPath,
+      [
+        AUTOPILOT,
+        'plan',
+        '--project-root',
+        fixture.root,
+        '--policy',
+        policyPath,
+        '--now',
+        '2027-01-04T12:00:00Z',
+        '--dry-run',
+      ],
+      { cwd: fixture.root, env: safeGlabEnv(fixture), encoding: 'utf8' },
+    );
+    expect(plan.status, plan.stderr || plan.stdout).toBe(0);
+    const candidate = JSON.parse(plan.stdout).triage_candidates.find(
+      (item) => item.issue_iid === 46,
+    );
+    expect(candidate.model_profile.name).toBe('alt_triage');
+  });
+
   it('fails strict audit when an internal autopilot label remains', () => {
     const fixture = createTempProject();
     const state = fixture.glab.readState();
@@ -217,6 +480,60 @@ describe('Autopilot plan, audit and schedule', () => {
     );
     expect(audit.status).toBe(2);
     expect(JSON.parse(audit.stdout).errors[0].code).toBe('internal_autopilot_label_present');
+  });
+
+  it('audits configured type-label aliases through the same policy mapping', () => {
+    const fixture = createTempProject({ issueLabels: ['type:story', 'backlog'] });
+    const audit = spawnSync(
+      process.execPath,
+      [AUTOPILOT, 'audit', '--project-root', fixture.root, '--strict'],
+      { cwd: fixture.root, env: safeGlabEnv(fixture), encoding: 'utf8' },
+    );
+    expect(audit.status, audit.stderr || audit.stdout).toBe(0);
+    expect(JSON.parse(audit.stdout).ok).toBe(true);
+  });
+
+  it('keeps observe mode read-only for trusted mutating commands', () => {
+    const fixture = createTempProject();
+    const policyPath = path.join(fixture.root, '_bmad/custom/glab-intake.toml');
+    writeFileSync(
+      policyPath,
+      readFileSync(policyPath, 'utf8').replace(
+        '[intake]\nmode = "auto"',
+        '[intake]\nmode = "observe"',
+      ),
+    );
+    const state = fixture.glab.readState();
+    state.projects['gitlab.example.com/platform/issue-tracker'].notes['42'].push({
+      id: 30,
+      body: '/bmad drop',
+      author: { id: 1, username: 'maintainer' },
+      created_at: '2027-01-01T02:00:00Z',
+    });
+    fixture.glab.writeState(state);
+    const result = spawnSync(
+      process.execPath,
+      [
+        AUTOPILOT,
+        'handle',
+        '--project-root',
+        fixture.root,
+        '--policy',
+        policyPath,
+        '--issue',
+        '42',
+      ],
+      { cwd: fixture.root, env: safeGlabEnv(fixture), encoding: 'utf8' },
+    );
+    expect(result.status, result.stderr || result.stdout).toBe(0);
+    expect(JSON.parse(result.stdout)).toMatchObject({
+      action: 'would_drop',
+      dry_run: true,
+    });
+    expect(
+      fixture.glab.readState().projects['gitlab.example.com/platform/issue-tracker'].issues['42']
+        .state,
+    ).toBe('opened');
   });
 });
 
@@ -381,5 +698,5 @@ describe('isolated model triage and explicit admission', () => {
       fixture.glab.readState().projects['gitlab.example.com/platform/issue-tracker'].issues['43'];
     expect(issue.labels).toEqual(expect.arrayContaining(['bug', 'backlog']));
     expect(issue.labels).not.toContain('autopilot:proposed');
-  });
+  }, 30000);
 });

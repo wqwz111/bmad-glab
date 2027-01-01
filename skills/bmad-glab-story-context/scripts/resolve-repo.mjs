@@ -4,8 +4,12 @@ import { pathToFileURL } from 'node:url';
 import {
   buildClosingReference,
   CliError,
+  parseIssueRemote,
+  readFrontmatterValue,
   resolveRepositoryContext,
   runCliMain,
+  runSubprocess,
+  sameProject,
 } from '../../bmad-glab-gitlab-ops/scripts/gitlab-core.mjs';
 
 function parseArgs(argv) {
@@ -39,13 +43,43 @@ export async function resolveRepo(argv = process.argv.slice(2)) {
     allowUnconfigured: options.allowUnconfigured,
   });
   let closingReference = null;
+  let ticket = null;
   if (context.same_host && context.ticket_key) {
-    const iid = context.ticket_key.match(/^\d+\.\d+/)?.[0];
-    if (iid) {
-      closingReference = {
-        issue_iid: iid,
-        text: buildClosingReference(context.code_project, context.issue_project, iid),
-      };
+    const ref = context.ticket_key.match(/^\d+\.\d+/)?.[0] ?? context.ticket_key;
+    const found = await runSubprocess(
+      'uv',
+      [
+        'run',
+        '_bmad/method/scripts/tickets.py',
+        '--project-root',
+        context.project_root,
+        'find',
+        ref,
+      ],
+      { cwd: context.project_root, timeoutMs: 60_000 },
+    );
+    if (found.status === 0) {
+      try {
+        const row = JSON.parse(found.stdout);
+        const iid = Number(row.tracker_id);
+        const remoteText = row.remote || readFrontmatterValue(row.story_file, 'remote');
+        const remote = parseIssueRemote(remoteText);
+        if (
+          Number.isInteger(iid) &&
+          iid > 0 &&
+          remote &&
+          sameProject(remote, context.issue_project) &&
+          Number(remote.issueIid) === iid
+        ) {
+          ticket = { ref: String(row.ref ?? ref), tracker_id: String(iid), remote: remoteText };
+          closingReference = {
+            issue_iid: String(iid),
+            text: buildClosingReference(context.code_project, context.issue_project, iid),
+          };
+        }
+      } catch {
+        // Invalid or unadmitted branch context is reported without inventing a closing reference.
+      }
     }
   }
   return {
@@ -63,6 +97,7 @@ export async function resolveRepo(argv = process.argv.slice(2)) {
     repo_flag: context.repo_flag,
     branch: context.branch,
     ticket_key: context.ticket_key,
+    ticket,
     closing_reference: closingReference,
   };
 }

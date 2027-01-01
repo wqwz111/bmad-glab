@@ -1,5 +1,6 @@
 #!/usr/bin/env node
-import { existsSync, readFileSync } from 'node:fs';
+import { chmodSync, existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 import {
@@ -17,7 +18,9 @@ import {
   runCliMain,
   runGit,
   runSubprocess,
+  safeChildEnv,
   sameProject,
+  sanitizeSingleLine,
   statusLabelMutation,
   updateIssue,
   updateMergeRequest,
@@ -69,6 +72,15 @@ function branchMatchesTicket(branch, trayId) {
   return branch === `story/${trayId}` || branch.startsWith(`story/${trayId}-`);
 }
 
+function pushTarget(context, env) {
+  if (env.GITLAB_CI !== 'true' || !env.BMAD_GITLAB_CODE_TOKEN) return 'origin';
+  const base = String(env.CI_SERVER_URL || `https://${context.code_project.host}`).replace(
+    /\/$/,
+    '',
+  );
+  return `${base}/${context.code_project.pathWithNamespace}.git`;
+}
+
 export async function openMergeRequest(argv = process.argv.slice(2)) {
   const options = parseArgs(argv);
   if (options.help) {
@@ -91,7 +103,11 @@ export async function openMergeRequest(argv = process.argv.slice(2)) {
   const parsedRemote = parseIssueRemote(
     found.remote || readFrontmatterValue(found.story_file, 'remote'),
   );
-  if (!parsedRemote || !sameProject(parsedRemote, context.issue_project)) {
+  if (
+    !parsedRemote ||
+    !sameProject(parsedRemote, context.issue_project) ||
+    Number(parsedRemote.issueIid) !== issueIid
+  ) {
     throw new CliError('ticket remote does not match issueProject', {
       code: 'admission_remote_mismatch',
       exitCode: 2,
@@ -132,9 +148,10 @@ export async function openMergeRequest(argv = process.argv.slice(2)) {
     found.ref,
     '--source-sha',
     head,
+    '--run-key',
+    options.runKey || `story-${found.ref}`,
     ...(options.teaRoot ? ['--tea-root', options.teaRoot] : []),
   ];
-  if (options.runKey) teaArgs.push('--run-key', options.runKey);
   const teaGate = await validateTeaGate(teaArgs);
   if (teaGate.gate_status !== 'PASS') {
     throw new CliError('TEA gate must be PASS before opening an MR', {
@@ -154,12 +171,11 @@ export async function openMergeRequest(argv = process.argv.slice(2)) {
   }
   description += `\n\nTEA gate: PASS (${teaGate.source_sha})\n`;
   const title = options.title || found.title || issue.title;
-  const targetBranch = (
-    await glabApi(`/projects/${context.code_project.encodedPath}`, {
-      project: context.code_project,
-      tokenKind: 'code',
-    })
-  ).default_branch;
+  const codeInfo = await glabApi(`/projects/${context.code_project.encodedPath}`, {
+    project: context.code_project,
+    tokenKind: 'code',
+  });
+  const targetBranch = codeInfo.default_branch;
   const existingList = await listMergeRequests(context.code_project, {
     sourceBranch: branch,
     state: 'opened',
@@ -172,6 +188,31 @@ export async function openMergeRequest(argv = process.argv.slice(2)) {
     }
   } else {
     existing = existingList.find((item) => item.state === 'opened') ?? null;
+  }
+  if (existing) {
+    if (existing.source_branch !== branch) {
+      throw new CliError('existing MR source branch does not match the story branch', {
+        code: 'mr_source_branch_mismatch',
+        exitCode: 2,
+        details: { expected: branch, actual: existing.source_branch ?? null },
+      });
+    }
+    if (existing.target_branch !== targetBranch) {
+      throw new CliError('existing MR target branch does not match the project default branch', {
+        code: 'mr_target_branch_mismatch',
+        exitCode: 2,
+        details: { expected: targetBranch, actual: existing.target_branch ?? null },
+      });
+    }
+    if (
+      Number(existing.source_project_id) !== Number(codeInfo.id) ||
+      Number(existing.target_project_id) !== Number(codeInfo.id)
+    ) {
+      throw new CliError('existing MR does not belong to the configured code project', {
+        code: 'mr_project_mismatch',
+        exitCode: 2,
+      });
+    }
   }
   const payload = {
     title,
@@ -197,12 +238,51 @@ export async function openMergeRequest(argv = process.argv.slice(2)) {
     return { ok: true, dry_run: true, plan, tea_gate: teaGate };
   }
   if (!options.noPush) {
-    const push = await runSubprocess('git', ['push', '-u', 'origin', branch], {
-      cwd: context.project_root,
-      timeoutMs: 120_000,
+    const token = process.env.BMAD_GITLAB_CODE_TOKEN || '';
+    const askpassDir =
+      token && process.env.GITLAB_CI === 'true'
+        ? mkdtempSync(path.join(tmpdir(), 'bmad-glab-git-'))
+        : '';
+    const askpassPath = askpassDir ? path.join(askpassDir, 'askpass.sh') : '';
+    if (askpassPath) {
+      writeFileSync(
+        askpassPath,
+        [
+          '#!/bin/sh',
+          'case "$1" in',
+          '  *Username*) printf "%s\\n" "oauth2" ;;',
+          '  *Password*) printf "%s\\n" "$BMAD_GLAB_GIT_PASSWORD" ;;',
+          'esac',
+          '',
+        ].join('\n'),
+      );
+      chmodSync(askpassPath, 0o700);
+    }
+    const pushEnv = safeChildEnv(process.env, {
+      ...(token && askpassPath
+        ? {
+            BMAD_GLAB_GIT_PASSWORD: token,
+            GIT_ASKPASS: askpassPath,
+            GIT_TERMINAL_PROMPT: '0',
+          }
+        : {}),
     });
+    const target = pushTarget(context, process.env);
+    const pushArgs = ['-c', 'core.hooksPath=/dev/null', 'push', '-o', 'ci.skip'];
+    if (target === 'origin') pushArgs.push('-u', 'origin', branch);
+    else pushArgs.push(target, branch);
+    let push;
+    try {
+      push = await runSubprocess('git', pushArgs, {
+        cwd: context.project_root,
+        env: pushEnv,
+        timeoutMs: 120_000,
+      });
+    } finally {
+      if (askpassDir) rmSync(askpassDir, { recursive: true, force: true });
+    }
     if (push.status !== 0) {
-      throw new CliError(`git push failed: ${(push.stderr || push.stdout).trim()}`, {
+      throw new CliError(`git push failed: ${sanitizeSingleLine(push.stderr || push.stdout)}`, {
         code: 'push_failed',
       });
     }
@@ -220,11 +300,14 @@ export async function openMergeRequest(argv = process.argv.slice(2)) {
         },
         { cwd: context.project_root },
       );
-  if (mr.sha && mr.sha !== head) {
+  const observedMr = await getMergeRequest(context.code_project, mr.iid, {
+    cwd: context.project_root,
+  });
+  if (!observedMr?.sha || observedMr.sha !== head) {
     throw new CliError('MR head SHA does not match the local commit', {
       code: 'mr_head_mismatch',
       exitCode: 2,
-      details: { local: head, remote: mr.sha },
+      details: { local: head, remote: observedMr?.sha ?? null },
     });
   }
   const statusMutation = statusLabelMutation(issue.labels ?? [], 'review');
@@ -235,12 +318,12 @@ export async function openMergeRequest(argv = process.argv.slice(2)) {
     ok: true,
     dry_run: false,
     mr: {
-      iid: mr.iid,
-      web_url: mr.web_url,
-      state: mr.state,
-      source_branch: mr.source_branch ?? branch,
-      target_branch: mr.target_branch ?? targetBranch,
-      sha: mr.sha ?? head,
+      iid: observedMr.iid,
+      web_url: observedMr.web_url,
+      state: observedMr.state,
+      source_branch: observedMr.source_branch ?? branch,
+      target_branch: observedMr.target_branch ?? targetBranch,
+      sha: observedMr.sha,
     },
     issue: {
       iid: issueIid,

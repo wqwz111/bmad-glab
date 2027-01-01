@@ -30,7 +30,8 @@ bmad setup bmad-glab
 1. 确认主检出位于默认分支，且 _bmad/ 已提交。
 2. 运行 bmad-glab-story-init。它会在 store 尚未配置时写入完整 _bmad/custom/ticketing-store-config.toml，校验每个正式工单的 live GitLab Issue、tracker_id、remote 与项目边界。
 3. 安装器默认写入 _bmad/custom/glab-intake.toml、.gitlab/bmad-glab/ci/bmad-glab.yml、.gitlab/bmad-glab/skills/ 运行副本与 .gitlab/bmad-glab/scripts/webhook-relay.mjs。根 .gitlab-ci.yml 不存在时会创建 include；已存在但未 include 时只报告 include 片段，不覆盖用户文件。
-4. 运行：
+4. 之后单独运行 story-setup-ci 时会复用已安装的完整 Autopilot 模板并检查其字节一致性，不再要求重复 include Sync 片段；若完整模板被篡改，检查会返回非零并提示用 setup-autopilot --force 修复。
+5. 运行：
 
 ~~~bash
 node .gitlab/bmad-glab/skills/bmad-glab-autopilot/scripts/autopilot.mjs --check --strict --policy _bmad/custom/glab-intake.toml
@@ -56,12 +57,18 @@ node .gitlab/bmad-glab/skills/bmad-glab-autopilot/scripts/autopilot.mjs audit --
 
 令牌必须有最小权限并设为 masked/protected；不要写入 TOML、脚本或 issue 正文。
 
+`BMAD_GITLAB_SYNC_TOKEN` 应使用具备 `write_repository` 权限的 masked protected project/group access token；`BMAD_GITLAB_CODE_TOKEN` 同时用于 MR API 与 GitLab CI consume 的 story 分支推送，`BMAD_GITLAB_ISSUE_TOKEN` 不得授予代码写权限。基础 CI job 超时为 240 分钟；如 GitLab 实例全局上限更低，请在项目/实例设置中放宽到至少 150 分钟以覆盖默认 implement 90 分钟 + review 60 分钟预算。
+
 ## GitLab CI 触发
 
 - **MR Pipeline：** 运行 bmad-glab:mr-check，只查询 codeProject 的 MR Pipeline。
 - **Schedule：** 运行 sync、plan，按需运行 triage 与 consume。
 - **Manual / API / Trigger Pipeline：** 由 GitLab UI、API 或 trigger token 启动；事件参数只包含 kind、event_project、issue_iid、action。
-- **Webhook Relay：** 将 issue/note/MR webhook 发给 webhook-relay.mjs；relay 校验 X-Gitlab-Token 与允许项目后，只提交最小变量到代码项目 pipeline。代码侧重新读取 live Issue 与权限。
+- **Webhook Relay：** 将 issue 或 issue note webhook 发给 webhook-relay.mjs；relay 校验 X-Gitlab-Token、允许项目与 issue IID 后，只提交最小变量到代码项目 pipeline。MR 事件使用 GitLab 原生 MR pipeline；代码侧在收到事件后重新读取 live Issue 与权限。
+- **事件命令：** 带 `BMAD_GLAB_EVENT_ISSUE_IID` 的 pipeline 在 `bmad-glab:handle` 中执行可信 `/bmad admit`、`/bmad drop`、`/bmad accept-feedback` 等 reducer 动作；`bmad-glab:consume` 在 handle 之后运行。
+- **同步提交：** schedule/manual/trigger 的 Sync job 在 `sync-gitlab-status.mjs` 后运行 `commit-sync.sh`，只暂存 `changed_files` 中位于 `_bmad-output/` 的工单文件并提交；未配置 `BMAD_GLAB_SYNC_TOKEN` 时回退 runner 对 origin 的既有认证。
+- **工单持久化：** 带 `BMAD_GLAB_EVENT_ISSUE_IID` 的 handle 与启用 consume 的作业也会在完成后调用 `commit-sync.sh`；消费作业开始前会 fetch 最新默认分支，避免独立 runner 看不到 handle 刚提交的工单。同步提交使用 `-o ci.skip`，避免形成自触发循环。
+- **推送认证：** GitLab CI 中 code token 与 sync token 通过临时 `GIT_ASKPASS`（权限 0600）提供，不写入远程 URL 或命令行参数；作业结束自动删除临时文件。
 
 示例：使用 pipeline schedule 每 30 分钟运行 plan/sync，在仓库需要无人消费时设置 BMAD_GLAB_ENABLE_CONSUME = true，并先在维护者环境中验证模型密钥、TEA、路径 guardrails 与自动合并策略。
 

@@ -55,7 +55,9 @@ describe('default Autopilot installer', () => {
     );
     writeFileSync(policyPath, custom);
     const kept = await installAutopilot({ projectRoot: root });
-    expect(kept.policy.action).toBe('kept');
+    expect(kept.policy.action).toBe('unchanged');
+    expect(readFileSync(policyPath, 'utf8')).toContain('max_changed_files = 39');
+    await installAutopilot({ projectRoot: root, force: true });
     expect(readFileSync(policyPath, 'utf8')).toContain('max_changed_files = 39');
 
     const disabled = await installAutopilot({ projectRoot: root, disabled: true });
@@ -71,6 +73,30 @@ describe('default Autopilot installer', () => {
     await expect(installAutopilot({ projectRoot: escaped })).rejects.toMatchObject({
       code: 'unsafe_path',
     });
+  });
+
+  it('checks customized enabled and disabled policy states without false drift', async () => {
+    const root = tempRoot();
+    await installAutopilot({ projectRoot: root });
+    const policyPath = path.join(root, '_bmad/custom/glab-intake.toml');
+    writeFileSync(
+      policyPath,
+      readFileSync(policyPath, 'utf8').replace('max_changed_files = 40', 'max_changed_files = 17'),
+    );
+    const custom = await installAutopilot({ projectRoot: root, check: true });
+    expect(custom.ok, JSON.stringify(custom.conflicts)).toBe(true);
+    expect(custom.conflicts).toEqual([]);
+
+    await installAutopilot({ projectRoot: root, disabled: true });
+    const disabled = await installAutopilot({ projectRoot: root, check: true });
+    expect(disabled.ok, JSON.stringify(disabled.conflicts)).toBe(true);
+    expect(disabled.disabled).toBe(true);
+
+    const disabledRoot = tempRoot();
+    await installAutopilot({ projectRoot: disabledRoot, disabled: true });
+    const freshDisabled = await installAutopilot({ projectRoot: disabledRoot, check: true });
+    expect(freshDisabled.ok, JSON.stringify(freshDisabled.conflicts)).toBe(true);
+    expect(freshDisabled.disabled).toBe(true);
   });
 
   it('reports manual include instead of overwriting a custom root .gitlab-ci.yml', async () => {
@@ -102,5 +128,47 @@ describe('Story Setup CI installer', () => {
       '.gitlab/bmad-glab/ci/bmad-glab-sync.yml',
     );
     expect(existsSync(path.join(root, '.gitlab/bmad-glab/scripts/webhook-relay.mjs'))).toBe(true);
+  });
+
+  it('reports CI runtime drift in --check and passes after explicit force repair', async () => {
+    const root = tempRoot();
+    await installCi({ projectRoot: root });
+    const healthy = await installCi({ projectRoot: root, check: true });
+    expect(healthy.ok, JSON.stringify(healthy.conflicts)).toBe(true);
+
+    writeFileSync(path.join(root, '.gitlab/bmad-glab/ci/bmad-glab-sync.yml'), '# drifted\n');
+    const drifted = await installCi({ projectRoot: root, check: true });
+    expect(drifted.ok).toBe(false);
+    expect(drifted.conflicts).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({ path: '.gitlab/bmad-glab/ci/bmad-glab-sync.yml' }),
+      ]),
+    );
+    await installCi({ projectRoot: root, force: true });
+    expect((await installCi({ projectRoot: root, check: true })).ok).toBe(true);
+  });
+
+  it('reuses the full Autopilot CI template instead of adding a duplicate sync include', async () => {
+    const root = tempRoot();
+    await installAutopilot({ projectRoot: root });
+    const combined = await installCi({ projectRoot: root });
+    expect(combined.ok, JSON.stringify(combined.conflicts)).toBe(true);
+    expect(combined.ci_template).toMatchObject({
+      path: '.gitlab/bmad-glab/ci/bmad-glab.yml',
+      provided_by_autopilot: true,
+    });
+    const checked = await installCi({ projectRoot: root, check: true });
+    expect(checked.ok, JSON.stringify(checked.conflicts)).toBe(true);
+    const rootCi = readFileSync(path.join(root, '.gitlab-ci.yml'), 'utf8');
+    expect(rootCi).toContain('bmad-glab.yml');
+    expect(rootCi).not.toContain('bmad-glab-sync.yml');
+    writeFileSync(path.join(root, '.gitlab/bmad-glab/ci/bmad-glab.yml'), '# tampered\n');
+    const drifted = await installCi({ projectRoot: root, check: true });
+    expect(drifted.ok).toBe(false);
+    expect(drifted.conflicts).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({ path: '.gitlab/bmad-glab/ci/bmad-glab.yml' }),
+      ]),
+    );
   });
 });

@@ -106,14 +106,35 @@ describe('gitlab-ops CLI contract', () => {
 
   it('find-issue reads only issueProject and returns JSON', () => {
     const fixture = createTempProject();
-    const result = run(fixture, ['find-issue', '--project-root', fixture.root, '--issue', '42']);
+    const result = run(fixture, [
+      'find-issue',
+      '--project-root',
+      fixture.root,
+      '--repo',
+      'platform/issue-tracker',
+      '--issue',
+      '42',
+    ]);
     expect(result.status).toBe(0);
     const report = JSON.parse(result.stdout);
+    expect(report.schema_version).toBe(1);
+    expect(report.dry_run).toBe(false);
     expect(report.issue.iid).toBe(42);
     expect(report.issue_repo).toBe('gitlab.example.com/platform/issue-tracker');
     expect(fixture.glab.readState().calls.at(-1).endpoint).toContain(
       '/projects/platform%2Fissue-tracker/',
     );
+    const wrongRepo = run(fixture, [
+      'find-issue',
+      '--project-root',
+      fixture.root,
+      '--repo',
+      'platform/code-repo',
+      '--issue',
+      '42',
+    ]);
+    expect(wrongRepo.status).toBe(2);
+    expect(JSON.parse(wrongRepo.stdout).error).toBe('repository_mismatch');
   });
 
   it('dry-run update-status makes no write and real update closes with one status', () => {
@@ -143,6 +164,7 @@ describe('gitlab-ops CLI contract', () => {
       '--verify',
     ]);
     expect(real.status).toBe(0);
+    expect(JSON.parse(real.stdout).executed).toBe(true);
     const issue =
       fixture.glab.readState().projects['gitlab.example.com/platform/issue-tracker'].issues['42'];
     expect(issue.state).toBe('closed');
@@ -203,5 +225,95 @@ describe('gitlab-ops CLI contract', () => {
     const failed = run(fixture, ['mr-checks', '--project-root', fixture.root, '--mr', '3']);
     expect(JSON.parse(failed.stdout).state).toBe('failed');
     expect(JSON.parse(failed.stdout).green).toBe(false);
+  });
+
+  it('requires the expected MR head before posting a merge-request note', () => {
+    const fixture = createTempProject();
+    addMergeRequest(fixture.state, 'platform/issue-tracker', {
+      iid: 4,
+      title: 'MR',
+      source_branch: 'story/1.1-demo',
+      target_branch: 'main',
+      sha: 'c'.repeat(40),
+    });
+    fixture.glab.writeState(fixture.state);
+    const missing = run(fixture, [
+      'comment',
+      '--project-root',
+      fixture.root,
+      '--mr',
+      '4',
+      '--body',
+      'review note',
+    ]);
+    expect(missing.status).toBe(2);
+    expect(JSON.parse(missing.stdout).error).toBe('argument_invalid');
+    const stale = run(fixture, [
+      'comment',
+      '--project-root',
+      fixture.root,
+      '--mr',
+      '4',
+      '--body',
+      'review note',
+      '--expected-head',
+      'd'.repeat(40),
+    ]);
+    expect(stale.status).toBe(2);
+    expect(JSON.parse(stale.stdout).error).toBe('mr_head_mismatch');
+    const ok = run(fixture, [
+      'comment',
+      '--project-root',
+      fixture.root,
+      '--mr',
+      '4',
+      '--body',
+      'review note issue-only-token',
+      '--expected-head',
+      'c'.repeat(40),
+    ]);
+    expect(ok.status).toBe(0);
+    const notes =
+      fixture.glab.readState().projects['gitlab.example.com/platform/issue-tracker']
+        .merge_request_notes['4'];
+    expect(notes[0].body).not.toContain('issue-only-token');
+    expect(notes[0].body).toContain('[redacted]');
+  });
+
+  it('rejects invalid link types during dry-run and keeps assignee in the create plan', () => {
+    const fixture = createTempProject();
+    addIssue(fixture.state, 'platform/issue-tracker', {
+      iid: 7,
+      title: 'Target',
+      labels: ['story', 'backlog'],
+    });
+    fixture.glab.writeState(fixture.state);
+    const invalid = run(fixture, [
+      'link-issues',
+      '--project-root',
+      fixture.root,
+      '--issue',
+      '42',
+      '--target',
+      'platform/issue-tracker#7',
+      '--link-type',
+      'invalid',
+      '--dry-run',
+    ]);
+    expect(invalid.status).toBe(2);
+    expect(JSON.parse(invalid.stdout).error).toBe('link_type_invalid');
+
+    const planned = run(fixture, [
+      'ensure-issue-ref',
+      '--project-root',
+      fixture.root,
+      '--title',
+      'Planned issue',
+      '--assignee-id',
+      '2',
+      '--dry-run',
+    ]);
+    expect(planned.status).toBe(0);
+    expect(JSON.parse(planned.stdout).plan.payload.assignee_ids).toEqual([2]);
   });
 });

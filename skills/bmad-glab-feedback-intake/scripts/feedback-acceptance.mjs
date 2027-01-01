@@ -12,6 +12,7 @@ import { pathToFileURL } from 'node:url';
 import { loadPolicy, trustedRoles } from '../../bmad-glab-autopilot/scripts/intake-core.mjs';
 import {
   addIssueNote,
+  annotateIssueNotes,
   CliError,
   getIssue,
   listIssueNotes,
@@ -20,12 +21,7 @@ import {
   runSubprocess,
   updateIssue,
 } from '../../bmad-glab-gitlab-ops/scripts/gitlab-core.mjs';
-import {
-  acquireStoreLock,
-  labelsAfterFeedbackStatus,
-  resolveFeedbackAuthorRole,
-  sourceHash,
-} from './feedback-core.mjs';
+import { acquireStoreLock, labelsAfterFeedbackStatus, sourceHash } from './feedback-core.mjs';
 import { latestValidProposal } from './feedback-proposal.mjs';
 
 function parseArgs(argv) {
@@ -40,6 +36,7 @@ function parseArgs(argv) {
       return value;
     };
     if (token === '--project-root') options.projectRoot = next();
+    else if (token === '--policy') options.policy = next();
     else if (token === '--issue') options.issue = Number(next());
     else if (token === '--type') options.type = next();
     else if (token === '--epic') options.epic = next();
@@ -53,6 +50,15 @@ function parseArgs(argv) {
 
 function yamlString(value) {
   return JSON.stringify(String(value ?? ''));
+}
+
+function acceptanceCommand(note, type) {
+  if (note.trusted !== true) return false;
+  const firstLine = String(note.body ?? '')
+    .trim()
+    .split(/\r?\n/, 1)[0]
+    .trim();
+  return new RegExp(`^/bmad\\s+accept-feedback\\s+${type}\\b`).test(firstLine);
 }
 
 function slugFor(issueIid, type) {
@@ -112,6 +118,9 @@ function renderBacklogTicket({ proposal, issue, type, sourceHashValue, proposalH
     `title: ${yamlString(proposal.title)}`,
     `source: ${yamlString(issue.web_url)}`,
     'feedback_accepted: true',
+    'origin: "external_feedback"',
+    `admitted_at: ${yamlString(new Date().toISOString())}`,
+    `admitted_from_hash: ${yamlString(`sha256:${sourceHashValue}`)}`,
     `feedback_source_hash: ${yamlString(sourceHashValue)}`,
     `feedback_proposal_hash: ${yamlString(proposalHash)}`,
     'refined: true',
@@ -151,6 +160,8 @@ function renderEpicLeaf({ proposal, issue, type, epicSlug, id, sourceHashValue, 
   const lines = [
     '---',
     `tracker_id: ${yamlString(issue.iid)}`,
+    `remote: ${yamlString(issue.web_url)}`,
+    'tracker_status: "backlog"',
     `id: ${id}`,
     `type: ${yamlString(type)}`,
     `title: ${yamlString(proposal.title)}`,
@@ -162,6 +173,9 @@ function renderEpicLeaf({ proposal, issue, type, epicSlug, id, sourceHashValue, 
     'after: []',
     'assignee: ""',
     'feedback_accepted: true',
+    'origin: "external_feedback"',
+    `admitted_at: ${yamlString(new Date().toISOString())}`,
+    `admitted_from_hash: ${yamlString(`sha256:${sourceHashValue}`)}`,
     `feedback_source_hash: ${yamlString(sourceHashValue)}`,
     `feedback_proposal_hash: ${yamlString(proposalHash)}`,
     'refined: true',
@@ -226,6 +240,7 @@ export async function acceptFeedback({
   type,
   epic = '',
   dryRun = false,
+  policyPath = '',
 } = {}) {
   if (!Number.isInteger(Number(issueIid)) || Number(issueIid) <= 0) {
     throw new CliError('--issue must be a positive IID', { code: 'argument_invalid', exitCode: 2 });
@@ -241,23 +256,33 @@ export async function acceptFeedback({
   if (issue?.state !== 'opened') {
     throw new CliError('live issue is missing or closed', { code: 'issue_not_open', exitCode: 2 });
   }
-  const notes = await listIssueNotes(context.issue_project, issue.iid);
+  const resolvedPolicyPath = path.resolve(
+    policyPath || path.join(context.project_root, '_bmad/custom/glab-intake.toml'),
+  );
+  if (existsSync(resolvedPolicyPath)) {
+    const currentPolicy = loadPolicy(resolvedPolicyPath);
+    if (!currentPolicy.intake?.external_feedback?.enabled) {
+      throw new CliError('external feedback intake is disabled by policy', {
+        code: 'external_feedback_disabled',
+        exitCode: 2,
+      });
+    }
+  }
+  const allowedRoles = existsSync(resolvedPolicyPath)
+    ? trustedRoles(loadPolicy(resolvedPolicyPath), 'accept')
+    : new Set(['owner', 'maintainer']);
+  const notes = await annotateIssueNotes(
+    context.issue_project,
+    await listIssueNotes(context.issue_project, issue.iid),
+    allowedRoles,
+  );
   const commandNotes = notes
-    .filter((note) =>
-      new RegExp(`^\\/bmad\\s+accept-feedback\\s+${type}\\b`, 'm').test(String(note.body ?? '')),
-    )
+    .filter((note) => acceptanceCommand(note, type))
     .sort((left, right) => String(right.created_at).localeCompare(String(left.created_at)));
   let trustedCommand = null;
-  const policyPath = path.join(context.project_root, '_bmad/custom/glab-intake.toml');
-  const allowedRoles = existsSync(policyPath)
-    ? trustedRoles(loadPolicy(policyPath), 'accept')
-    : new Set(['owner', 'maintainer']);
   for (const note of commandNotes) {
-    const role = await resolveFeedbackAuthorRole(context.issue_project, note.author?.id);
-    if (allowedRoles.has(role.role)) {
-      trustedCommand = { ...note, author_role: role.role };
-      break;
-    }
+    trustedCommand = note;
+    break;
   }
   if (!trustedCommand) {
     throw new CliError('maintainer /bmad accept-feedback command is required', {
@@ -306,9 +331,57 @@ export async function acceptFeedback({
   let createdFile = null;
   let tomlBackup = null;
   let tomlPath = null;
-  const originalLabels = [...(issue.labels ?? [])];
+  let originalLabels = [];
   let labelsUpdated = false;
   try {
+    const currentIssue = await getIssue(context.issue_project, Number(issueIid));
+    if (
+      currentIssue?.state !== 'opened' ||
+      sourceHash(currentIssue.title, currentIssue.description) !== proposal.source_hash
+    ) {
+      throw new CliError('issue content changed before feedback acceptance', {
+        code: 'proposal_missing_or_stale',
+        exitCode: 2,
+      });
+    }
+    const currentNotes = await annotateIssueNotes(
+      context.issue_project,
+      await listIssueNotes(context.issue_project, Number(issueIid)),
+      allowedRoles,
+    );
+    const currentHash = sourceHash(currentIssue.title, currentIssue.description);
+    const currentProposal = latestValidProposal(currentNotes, currentHash);
+    if (
+      !currentProposal ||
+      currentProposal.proposal_hash !== proposal.proposal_hash ||
+      currentProposal.proposal.kind !== type
+    ) {
+      throw new CliError('feedback proposal changed before acceptance', {
+        code: 'proposal_missing_or_stale',
+        exitCode: 2,
+      });
+    }
+    if (!currentNotes.some((note) => acceptanceCommand(note, type))) {
+      throw new CliError('trusted acceptance command disappeared before write', {
+        code: 'acceptance_untrusted',
+        exitCode: 2,
+      });
+    }
+    const currentExisting = findTrackerFiles(
+      context.project_root,
+      String(issue.iid),
+      context.output_folder,
+    );
+    if (currentExisting.length > 0) {
+      throw new CliError('issue is already mapped to a local ticket', {
+        code: 'duplicate_tracker_id',
+        exitCode: 2,
+        details: {
+          files: currentExisting.map((file) => path.relative(context.project_root, file)),
+        },
+      });
+    }
+    originalLabels = [...(currentIssue.labels ?? [])];
     if (epic) {
       const epicInfo = locateEpic(context.project_root, context.output_folder, epic);
       tomlPath = epicInfo.tomlPath;
@@ -320,7 +393,7 @@ export async function acceptFeedback({
         leafPath,
         renderEpicLeaf({
           proposal: proposal.proposal,
-          issue,
+          issue: currentIssue,
           type,
           epicSlug: epicInfo.epicSlug,
           id,
@@ -351,7 +424,7 @@ export async function acceptFeedback({
         createdFile,
         renderBacklogTicket({
           proposal: proposal.proposal,
-          issue,
+          issue: currentIssue,
           type,
           sourceHashValue: currentHash,
           proposalHash: proposal.proposal_hash,
@@ -386,6 +459,10 @@ export async function acceptFeedback({
       dry_run: false,
       plan,
       local_file: path.relative(context.project_root, createdFile),
+      changed_files: [
+        path.relative(context.project_root, createdFile),
+        ...(tomlPath ? [path.relative(context.project_root, tomlPath)] : []),
+      ],
       labels: nextLabels,
     };
   } catch (error) {
@@ -417,6 +494,7 @@ export async function runFeedbackAcceptance(argv = process.argv.slice(2)) {
     type: options.type,
     epic: options.epic,
     dryRun: Boolean(options.dryRun),
+    policyPath: options.policy,
   });
 }
 

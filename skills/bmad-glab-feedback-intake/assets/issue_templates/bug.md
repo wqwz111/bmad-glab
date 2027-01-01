@@ -1,3 +1,5 @@
+<!-- bmad-glab:feedback-template=bug -->
+
 ## 复现步骤
 
 1. 

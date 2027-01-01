@@ -50,11 +50,11 @@ models.roles 显式映射 plan、implement、review、triage、feedback_analysis
 
 显式类型标签进入快速路径：story、spike、bug 可消费，epic 只作容器。多个类型标签冲突时跳过。缺类型 Issue 由隔离模型生成严格 JSON proposal，经 schema、来源 hash 与 proposal hash 校验后写回评论；维护者 /bmad admit 后才材料化本地工单。模型失败不回退关键词规则。
 
-评论命令只接受配置角色：/bmad admit、pause、resume、retry、drop、accept-feedback &lt;type&gt;。控制面使用公开标签、assignee 与 issue/MR 状态，不写 autopilot:* 标签。
+评论命令只接受配置角色：/bmad run、admit、pause、resume、retry、drop、accept-feedback &lt;type&gt;。`consume.mode = "assist"` 与本地 `hitl=true` 工单要求最新可信 `/bmad run` 授权；默认 `auto` 模式下非 hitl 工单按策略自动消费。控制面使用公开标签、assignee 与 issue/MR 状态，不写 autopilot:* 标签。
 
 ## Lease 与恢复
 
-消费前写入带 id、actor、expires 的评论 lease marker，写入后重读并确认唯一活跃 lease。已有其他活跃 lease 时跳过。失败在 issue 写 bmad-glab:failed marker，lease 结束写入 lease-ended marker；重试受 max_attempts 约束。
+消费前写入带 id、actor、expires 的评论 lease marker，写入后重读并确认唯一活跃 lease。已有其他活跃 lease 时跳过；implement/review/Open MR/merge 前再次确认该 lease 仍为唯一活跃 owner。失败在 issue 写 bmad-glab:failed marker，lease 结束写入 lease-ended marker，且只有当前 lease 仍拥有锁时才把 `in-progress` 退回 `backlog`。重试受 max_attempts、retry_backoff_minutes 与 24 小时 max_daily_runs 约束，日上限统计包括已关闭 issue 的当日 lease。`tea_unavailable` 不自动重试，需维护者显式 `/bmad retry`。
 
 ## 受控消费与自动合并
 
@@ -73,7 +73,7 @@ consume 自动接纳时只创建本地工作副本；未 refined 的工单停在
 
 ## TEA 门禁
 
-固定使用 TEA 4.10.3。verifyMergedMrProof 与 Autopilot 拒绝 WAIVED；test-design、automate、test-review、trace 与 gate-decision 必须与当前 source SHA、story id、runKey 一致，criteria 全部 MET，blockers 为空。手工流程只有维护者显式记录 scope/reason/approved_by/date 才可使用 waiver。
+固定使用 TEA 4.10.3。Autopilot 在 Codex 前校验模块版本、`bmod-tea` 与四个必需 skill、artifact 根 containment；最终 gate 拒绝 WAIVED，且 test-design、automate、test-review、trace/gate-decision 与 traceability matrix 必须与当前 source SHA、story id、runKey 一致。matrix 必须包含匹配 frontmatter 与 `Gate Decision: PASS`；stage 文件与 trace 文件拒绝 symlink/越界路径。criteria 全部 MET、blockers 为空，artifact 中不得出现已配置密钥。手工流程只有维护者显式记录 scope/reason/approved_by/date 才可使用 waiver。
 
 ## 迁移与审计
 

@@ -60,7 +60,12 @@ export async function checkFeedbackGuard({ projectRoot, issueIid, ticketFile }) 
   }
   let acceptedByNote = false;
   for (const note of notes) {
-    if (!String(note.body ?? '').includes(ACCEPTED_MARKER)) continue;
+    if (
+      !String(note.body ?? '')
+        .trimStart()
+        .startsWith(`<!-- ${ACCEPTED_MARKER}`)
+    )
+      continue;
     const role = await getAuthorRole(context.issue_project, note.author?.id ?? 0);
     if (isRoleAllowed(role.role, allowedAcceptRoles)) {
       acceptedByNote = true;
@@ -76,26 +81,30 @@ export async function checkFeedbackGuard({ projectRoot, issueIid, ticketFile }) 
       reason: 'accepted_feedback_ticket',
     };
   }
-  if (feedbackLabels.length > 0) {
+  const authorId = issue.author?.id;
+  const { role } = authorId
+    ? await getAuthorRole(context.issue_project, authorId)
+    : { role: 'none' };
+  const policy = existsSync(policyPath) ? loadPolicy(policyPath) : {};
+  const externalRoles = new Set(
+    policy.intake?.external_feedback?.author_roles ?? ['none', 'guest', 'reporter'],
+  );
+  const templateMarker = /<!--\s*bmad-glab:feedback-template=/.test(
+    String(issue.description ?? ''),
+  );
+  const trustedMaintainer = ['owner', 'maintainer', 'developer'].includes(role);
+  const externalCandidate =
+    feedbackLabels.length > 0 ||
+    (!trustedMaintainer && (templateMarker || externalRoles.has(role)));
+  if (externalCandidate) {
     throw new CliError('unaccepted external feedback cannot enter the build queue', {
       code: 'feedback_unaccepted',
       exitCode: 2,
-      details: { issue_iid: iid, labels: feedbackLabels },
+      details: { issue_iid: iid, labels: feedbackLabels, author_role: role },
     });
   }
-  const authorId = issue.author?.id;
-  if (authorId) {
-    const { role } = await getAuthorRole(context.issue_project, authorId);
-    if (['owner', 'maintainer', 'developer'].includes(role)) {
-      return { ok: true, accepted: true, issue_iid: iid, author_role: role };
-    }
-    if (labels.some((label) => label.startsWith('feedback:'))) {
-      throw new CliError('external feedback author is not accepted', {
-        code: 'feedback_unaccepted',
-        exitCode: 2,
-        details: { issue_iid: iid, author_role: role },
-      });
-    }
+  if (trustedMaintainer) {
+    return { ok: true, accepted: true, issue_iid: iid, author_role: role };
   }
   return { ok: true, accepted: true, issue_iid: iid, reason: 'not_external_feedback' };
 }

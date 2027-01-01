@@ -1,5 +1,6 @@
 import { existsSync, readFileSync } from 'node:fs';
-import { proposalHash, validateProposal } from './feedback-core.mjs';
+import { isAllowedModelKeyEnv } from '../../bmad-glab-autopilot/scripts/intake-core.mjs';
+import { escapeUntrustedJson, proposalHash, validateProposal } from './feedback-core.mjs';
 
 const FENCE = String.fromCharCode(96).repeat(3);
 
@@ -35,17 +36,27 @@ export const ANALYSIS_OUTPUT_SCHEMA = {
 };
 
 const FORBIDDEN_ENV_KEY_RE =
-  /(?:GITLAB_TOKEN|GLAB_TOKEN|CI_JOB_TOKEN|TICKET_ISSUE_TOKEN|GH_TOKEN|GITHUB_TOKEN|AUTOPILOT_.*TOKEN|DEPLOY_KEY|BMAD_GITLAB_)/;
+  /(?:GITLAB_TOKEN|GLAB_TOKEN|CI_JOB_TOKEN|TICKET_(?:ISSUE|BRIDGE)_TOKEN|GH_TOKEN|GITHUB_TOKEN|AUTOPILOT_.*TOKEN|DEPLOY_KEY|BMAD_RELAY_SECRET|BMAD_GLAB_TRIGGER_TOKEN|BMAD_GITLAB_)/;
+export const MODEL_API_KEY_NAME_RE = /^[A-Z][A-Z0-9_]*_API_KEY$/;
+
+export function modelKeyEnvNames(env = process.env) {
+  return Object.keys(env ?? {}).filter(
+    (key) => Boolean(env[key]) && MODEL_API_KEY_NAME_RE.test(key),
+  );
+}
 
 export function assertIsolatedAnalysisEnv(env, allowedKeyEnv) {
+  if (!isAllowedModelKeyEnv(allowedKeyEnv)) {
+    const error = new Error(`unsafe model key environment: ${String(allowedKeyEnv ?? '')}`);
+    error.code = 'isolation_failed';
+    throw error;
+  }
   const violations = [];
   for (const [key, value] of Object.entries(env ?? {})) {
     if (!value) continue;
     if (key === allowedKeyEnv) continue;
     if (FORBIDDEN_ENV_KEY_RE.test(key)) violations.push(key);
-    if (/(?:DEEPSEEK|OPENAI|ANTHROPIC|GEMINI|EXTERNAL_FEEDBACK|TRIAGE)_API_KEY$/.test(key)) {
-      violations.push(key);
-    }
+    if (MODEL_API_KEY_NAME_RE.test(key)) violations.push(key);
   }
   if (violations.length > 0) {
     const error = new Error(
@@ -71,7 +82,7 @@ export function buildAnalysisPrompt({ task = 'feedback', envelope, templates = [
     templateLines ? `模板结构（输入缺失字段时优先 needs_clarification）：\n${templateLines}` : '',
     '输入信封：',
     '<<<UNTRUSTED_GITLAB_DATA>>>',
-    JSON.stringify(envelope, null, 2),
+    escapeUntrustedJson(envelope),
     '<<<END_UNTRUSTED_GITLAB_DATA>>>',
   ]
     .filter(Boolean)
@@ -117,6 +128,11 @@ export async function runModelAnalysis({
   fetchImpl = fetch,
   timeoutMs = 60_000,
 }) {
+  if (profile?.api_key_env && !isAllowedModelKeyEnv(profile.api_key_env)) {
+    const error = new Error(`unsafe model key environment: ${profile.api_key_env}`);
+    error.code = 'isolation_failed';
+    throw error;
+  }
   let raw;
   if (mockResponseFile) {
     if (!existsSync(mockResponseFile)) throw new Error('mock model response file does not exist');
@@ -124,6 +140,14 @@ export async function runModelAnalysis({
   } else {
     if (!apiKey) throw new Error(`model API key is missing: ${profile.api_key_env}`);
     const base = String(profile.base_url ?? '').replace(/\/$/, '');
+    if (
+      !base.startsWith('https://') &&
+      !/^http:\/\/(?:localhost|127\.0\.0\.1)(?::\d+)?$/.test(base)
+    ) {
+      const error = new Error('model base_url must use HTTPS or localhost');
+      error.code = 'model_endpoint_invalid';
+      throw error;
+    }
     const endpoint =
       String(profile.wire_api ?? 'responses') === 'responses'
         ? `${base}/responses`
@@ -143,9 +167,9 @@ export async function runModelAnalysis({
           };
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), timeoutMs);
-    let response;
+    let payload;
     try {
-      response = await fetchImpl(endpoint, {
+      const response = await fetchImpl(endpoint, {
         method: 'POST',
         headers: {
           authorization: `Bearer ${apiKey}`,
@@ -154,11 +178,12 @@ export async function runModelAnalysis({
         body: JSON.stringify(body),
         signal: controller.signal,
       });
+      if (!response.ok) throw new Error(`model request failed: HTTP ${response.status}`);
+      payload = await response.json();
     } finally {
       clearTimeout(timer);
     }
-    if (!response.ok) throw new Error(`model request failed: HTTP ${response.status}`);
-    raw = extractResponseText(await response.json());
+    raw = extractResponseText(payload);
   }
   const proposal = parseModelJson(raw);
   const validation = validateProposal(proposal, { source_hash: envelope.source_hash });

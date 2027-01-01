@@ -13,6 +13,8 @@ import {
   runCliMain,
   runSubprocess,
   sameProject,
+  sanitizeSingleLine,
+  statusTickets,
   updateIssue,
 } from '../../bmad-glab-gitlab-ops/scripts/gitlab-core.mjs';
 
@@ -108,9 +110,29 @@ export async function syncIssueContent(argv = process.argv.slice(2)) {
     'status',
     ...(options.container ? [options.container] : []),
   ]);
-  const rows = (status.tickets ?? []).filter(
+  const allRows = statusTickets(status);
+  const seenTrackers = new Map();
+  for (const row of allRows) {
+    if (!row.tracker_id) continue;
+    const trackerId = String(row.tracker_id);
+    if (seenTrackers.has(trackerId)) {
+      throw new CliError(`multiple local tickets claim tracker_id ${trackerId}`, {
+        code: 'duplicate_tracker_id',
+        exitCode: 2,
+        details: { tracker_id: trackerId, first: seenTrackers.get(trackerId), duplicate: row.ref },
+      });
+    }
+    seenTrackers.set(trackerId, row.ref);
+  }
+  const rows = allRows.filter(
     (row) => !options.ticket || String(row.ref) === String(options.ticket),
   );
+  if (options.ticket && rows.length === 0) {
+    throw new CliError(`ticket not found: ${options.ticket}`, {
+      code: 'ticket_not_found',
+      exitCode: 2,
+    });
+  }
   const items = [];
   const prepared = [];
   for (const row of rows) {
@@ -209,7 +231,7 @@ export async function syncIssueContent(argv = process.argv.slice(2)) {
   if (options.dryRun || options.check) {
     return {
       ok: conflicts.length === 0,
-      ...(options.check ? { exitCode: updates.length > 0 || conflicts.length > 0 ? 1 : 0 } : {}),
+      exitCode: options.check ? (updates.length > 0 || conflicts.length > 0 ? 1 : 0) : 0,
       dry_run: Boolean(options.dryRun),
       check: Boolean(options.check),
       issue_repo: context.issue_project.pathWithNamespace,
@@ -228,8 +250,10 @@ export async function syncIssueContent(argv = process.argv.slice(2)) {
     };
   }
   if (updates.length > 0) {
+    const snapshots = new Map();
     for (const item of prepared) {
       const current = await getIssue(context.issue_project, item.issue.iid);
+      snapshots.set(item.issue.iid, current);
       const currentHash = contentHash(current.title, current.description ?? '');
       if (currentHash !== item.remote.hash) {
         return {
@@ -247,21 +271,59 @@ export async function syncIssueContent(argv = process.argv.slice(2)) {
         };
       }
     }
-    for (const item of prepared) {
-      const updated = await updateIssue(context.issue_project, item.issue.iid, {
-        title: item.local.title,
-        description: item.local.body,
-      });
-      state.issues[item.key] = {
-        title_sha256: sha256(item.local.title),
-        remote_sha256: contentHash(
-          updated.title ?? item.local.title,
-          updated.description ?? item.local.body,
+    const completed = [];
+    const nextIssues = {};
+    try {
+      for (const item of prepared) {
+        const updated = await updateIssue(context.issue_project, item.issue.iid, {
+          title: item.local.title,
+          description: item.local.body,
+        });
+        completed.push(item);
+        nextIssues[item.key] = {
+          title_sha256: sha256(item.local.title),
+          remote_sha256: contentHash(
+            updated.title ?? item.local.title,
+            updated.description ?? item.local.body,
+          ),
+          local_sha256: item.local.hash,
+          updated_at: new Date().toISOString(),
+        };
+      }
+    } catch (error) {
+      const rollbackErrors = [];
+      for (const item of [...completed].reverse()) {
+        const snapshot = snapshots.get(item.issue.iid);
+        try {
+          await updateIssue(context.issue_project, item.issue.iid, {
+            title: snapshot.title,
+            description: snapshot.description ?? '',
+          });
+        } catch (rollbackError) {
+          rollbackErrors.push({
+            issue: item.issue.iid,
+            message: sanitizeSingleLine(rollbackError.message),
+          });
+        }
+      }
+      return {
+        ok: false,
+        exitCode: 2,
+        dry_run: false,
+        error: 'write_failed',
+        message: sanitizeSingleLine(error.message),
+        rolled_back: completed.map((item) => item.issue.iid),
+        rollback_errors: rollbackErrors,
+        issue_repo: context.issue_project.pathWithNamespace,
+        code_repo: context.code_project.pathWithNamespace,
+        items: items.map((entry) =>
+          entry.status === 'update'
+            ? { ...entry, status: 'failed', reason: 'write_failed' }
+            : entry,
         ),
-        local_sha256: item.local.hash,
-        updated_at: new Date().toISOString(),
       };
     }
+    state.issues = { ...state.issues, ...nextIssues };
   }
   writeState(statePath, state);
   return {

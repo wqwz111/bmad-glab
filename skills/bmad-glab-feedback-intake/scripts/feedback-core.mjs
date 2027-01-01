@@ -17,6 +17,7 @@ import {
   getAuthorRole,
   issueState,
   mapAccessLevel,
+  redactSensitive,
 } from '../../bmad-glab-gitlab-ops/scripts/gitlab-core.mjs';
 
 export const FEEDBACK_STATUS_LABELS = Object.freeze({
@@ -58,7 +59,7 @@ export const FORBIDDEN_PROPOSAL_KEYS = new Set([
 export { hashString, sourceHash, stableStringify };
 
 export function sanitizeUntrustedText(value, limit = 12000) {
-  return Array.from(String(value ?? ''))
+  return Array.from(redactSensitive(value, process.env))
     .map((char) => {
       const code = char.codePointAt(0);
       if (code === 9 || code === 10 || code === 13) return char;
@@ -66,6 +67,17 @@ export function sanitizeUntrustedText(value, limit = 12000) {
     })
     .join('')
     .slice(0, limit);
+}
+
+export function escapeUntrustedJson(value, limit = 64_000) {
+  const escaped = JSON.stringify(value).replace(/[<>&\u2028\u2029]/g, (char) => {
+    if (char === '<') return '\\u003c';
+    if (char === '>') return '\\u003e';
+    if (char === '&') return '\\u0026';
+    if (char === '\u2028') return '\\u2028';
+    return '\\u2029';
+  });
+  return limit > 0 ? escaped.slice(0, limit) : escaped;
 }
 
 export function feedbackAuthorRoles(policy) {
@@ -206,7 +218,9 @@ export function feedbackStatusLabel(labels) {
 }
 
 export function labelsAfterFeedbackStatus(originalLabels, desiredStatus) {
-  const kept = (originalLabels ?? []).filter((label) => !String(label).startsWith('feedback:'));
+  const kept = (originalLabels ?? []).filter(
+    (label) => !String(label).toLowerCase().startsWith('feedback:'),
+  );
   if (desiredStatus) kept.push(desiredStatus);
   return [...new Set(kept)];
 }
