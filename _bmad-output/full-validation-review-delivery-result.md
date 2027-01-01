@@ -14,7 +14,7 @@ ticket_sync_revision: "2a725c0"
 
 ## 交付结论
 
-bmad-glab 0.1.0 的 GitLab 对标实现、三宿主打包、安装器、GitLab CI 模板、Autopilot、统一 Intake、外部反馈显式接纳、Story 交付闭环、文档与测试已在本地契约边界完成。仓库自身使用 BMAD v7 + bmad-gh 管理：GitHub 上 4 个 epic、15 个 story 全部有 live issue、父子关系、标签、assignee 和 milestone；当前 19 个 issue 与 10 个 milestone 均已关闭，本地工单树 15 个 story 状态均为 done。
+bmad-glab 0.1.0 的 GitLab 对标实现、三宿主打包、安装器、GitLab CI 模板、Autopilot、统一 Intake、外部反馈显式接纳、Story 交付闭环、文档与测试已在本地契约边界完成。仓库自身使用 BMAD v7 + bmad-gh 管理：初始交付时 GitHub 上 4 个 epic、15 个 story 全部有 live issue、父子关系、标签、assignee 和 milestone，19 个 issue 与 10 个 milestone 均已关闭；后续 CI/跟踪收尾见 `_bmad-output/ci-github-delivery-result.md`，最终为 20 个 issue、5 个保留 milestone（均已关闭）与 16 个 done 工单。
 
 本次未创建 tag、GitHub Release 或 GitLab Release。真实 GitLab 在线验证不在本机可用环境内，已明确列为 NOT VERIFIED，不用 fake glab 的结果替代在线结论。
 
@@ -95,7 +95,7 @@ bmad-glab 0.1.0 的 GitLab 对标实现、三宿主打包、安装器、GitLab C
 - 本地工单树：`_bmad-output/initiative-bmad-glab/` 由 BMAD v7 Method 管理；15 个 story 的 `tracker_status` 已镜像为 done。
 - TEA 证据：`_bmad-output/test-artifacts/{test-design,automate,test-review,trace}`，绑定 source SHA 453bac2c…；后续仅有 `_bmad-output/` 状态/证据提交。
 - 代码提交：c6d487f（硬化和功能修复）、453bac2（最终 TEA 门禁）、cb1ead8（TEA 证据绑定）、2a725c0（工单 done 镜像）。
-- GitHub 跟踪：19 个 issues 全部关闭，10 个 milestones 全部关闭；父子关系、依赖关系、类型/风险/状态标签与 assignee 在关闭前已核对。
+- GitHub 跟踪（初始交付）：19 个 issues 全部关闭，10 个 milestones 全部关闭；后续收尾删除 M1–M5 空 milestone、新增并关闭 #20，最终保留 #6–#10 五个有真实 issue 关联的 milestones，详见 `_bmad-output/ci-github-delivery-result.md`。
 - 发布边界：未执行 tag、GitHub Release 或 GitLab Release；版本保持 0.1.0。
 
 ## Result JSON
