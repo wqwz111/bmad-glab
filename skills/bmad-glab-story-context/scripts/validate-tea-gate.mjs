@@ -158,7 +158,9 @@ function checkSummary(summary, { expectedSha, story, runKey }) {
   if (summary.collection_status !== 'COLLECTED') problems.push('collection_status_not_collected');
   if (summary.gate_status !== 'PASS') problems.push('trace_gate_not_pass');
   if (summary.gate_basis !== 'priority_thresholds') problems.push('trace_gate_basis_invalid');
-  if (summary.source_sha !== expectedSha) problems.push('trace_source_sha_mismatch');
+  if (String(summary.source_sha ?? '').toLowerCase() !== expectedSha) {
+    problems.push('trace_source_sha_mismatch');
+  }
   if (summary.target?.type !== 'story') problems.push('trace_target_type_invalid');
   if (story && String(summary.target?.id ?? '') !== String(story))
     problems.push('trace_target_mismatch');
@@ -181,7 +183,9 @@ function checkDecision(decision, { expectedSha, story, runKey }) {
   if (decision.collection_status !== 'COLLECTED') problems.push('decision_collection_status');
   if (decision.gate_status !== 'PASS') problems.push('decision_gate_not_pass');
   if (decision.gate_basis !== 'priority_thresholds') problems.push('decision_gate_basis_invalid');
-  if (decision.source_sha !== expectedSha) problems.push('decision_source_sha_mismatch');
+  if (String(decision.source_sha ?? '').toLowerCase() !== expectedSha) {
+    problems.push('decision_source_sha_mismatch');
+  }
   if (decision.target?.type !== 'story') problems.push('decision_target_type_invalid');
   if (
     decision.p0_status !== 'MET' ||
@@ -434,20 +438,10 @@ export async function validateTeaGate(argv = process.argv.slice(2)) {
       exitCode: 2,
     });
   }
-  const expectedSha = options.sourceSha || (await runGit(['rev-parse', 'HEAD'], { cwd: root }));
-  if (!/^(?:[0-9a-f]{40}|[0-9a-f]{64})$/.test(expectedSha)) {
+  if (options.sourceSha && !/^(?:[0-9a-f]{40}|[0-9a-f]{64})$/i.test(String(options.sourceSha))) {
     throw new CliError('source SHA must be a full Git object ID', {
       code: 'argument_invalid',
       exitCode: 2,
-    });
-  }
-  const head = await runGit(['rev-parse', 'HEAD'], { cwd: root });
-  const sourceProblems = await checkSourceCommit(root, expectedSha, head);
-  if (sourceProblems.length > 0) {
-    throw new CliError(`TEA source commit is invalid: ${sourceProblems.join(', ')}`, {
-      code: 'tea_gate_failed',
-      exitCode: 2,
-      details: { problems: sourceProblems, source_sha: expectedSha, head },
     });
   }
   if (!options.story) {
@@ -506,6 +500,22 @@ export async function validateTeaGate(argv = process.argv.slice(2)) {
   const summary = loadJson(summaryPath);
   const decision = loadJson(decisionPath);
   const matrixText = readFileSync(matrixPath, 'utf8');
+  const head = await runGit(['rev-parse', 'HEAD'], { cwd: root });
+  const summarySource = String(summary.source_sha ?? '').toLowerCase();
+  const decisionSource = String(decision.source_sha ?? '').toLowerCase();
+  const expectedSha = summarySource;
+  const sourceProblems = [];
+  if (!/^(?:[0-9a-f]{40}|[0-9a-f]{64})$/.test(expectedSha)) {
+    sourceProblems.push('trace_source_sha_missing');
+  } else {
+    sourceProblems.push(...(await checkSourceCommit(root, expectedSha, head)));
+  }
+  if (summarySource !== decisionSource) {
+    sourceProblems.push('source_sha_mismatch');
+  }
+  if (options.sourceSha && String(options.sourceSha).toLowerCase() !== expectedSha) {
+    sourceProblems.push('trace_source_option_mismatch');
+  }
   const epic = options.story.match(/^(\d+)\./)?.[1] ?? '';
   const stageArtifacts = {
     test_design: findStageFile(
@@ -534,6 +544,7 @@ export async function validateTeaGate(argv = process.argv.slice(2)) {
   const problems = [
     ...checkSummary(summary, { expectedSha, story: options.story, runKey }),
     ...checkDecision(decision, { expectedSha, story: options.story, runKey }),
+    ...sourceProblems,
     ...secretProblems([
       summaryPath,
       decisionPath,

@@ -650,6 +650,33 @@ describe('hardening regressions', () => {
     });
   });
 
+  it('allows a TEA source commit followed only by _bmad-output evidence commits', async () => {
+    const fixture = createTempProject();
+    const sourceSha = spawnSync('git', ['rev-parse', 'HEAD'], {
+      cwd: fixture.root,
+      encoding: 'utf8',
+    }).stdout.trim();
+    writeTrace(fixture.root, sourceSha);
+    expect(
+      spawnSync('git', ['add', '-f', '_bmad-output/test-artifacts'], { cwd: fixture.root }).status,
+    ).toBe(0);
+    expect(
+      spawnSync('git', ['commit', '-m', 'docs: commit tea evidence'], { cwd: fixture.root }).status,
+    ).toBe(0);
+    await expect(
+      validateTeaGate([
+        '--project-root',
+        fixture.root,
+        '--story',
+        '1.1',
+        '--run-key',
+        'story-demo',
+        '--tea-root',
+        teaRoot(),
+      ]),
+    ).resolves.toMatchObject({ ok: true, source_sha: sourceSha, gate_status: 'PASS' });
+  });
+
   it('commits and pushes only reported ticket files from GitLab CI sync', () => {
     const fixture = createTempProject();
     const ticketFile = '_bmad-output/backlog/story-issue-44.md';
