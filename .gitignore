@@ -1,6 +1,7 @@
 node_modules/
 coverage/
 .bmad-help-setup-modules.toml
+.bmad-tea/
 .DS_Store
 .idea/
 *.tgz

@@ -5,6 +5,7 @@ import { describe, expect, it } from 'vitest';
 const ROOT = resolve(import.meta.dirname, '../..');
 const WORKFLOW_PATH = join(ROOT, '.github/workflows/ci.yml');
 const PINNED_BMAD_V721 = '5b9138e610fb5f9d16e302b4be3f5f031f440864';
+const PINNED_TEA_V4103 = 'c54253c304c812c7e6ac8a313378a526b019c73d';
 
 function yamlScalar(value) {
   const trimmed = value.trim();
@@ -39,11 +40,13 @@ function parseJobSteps(source, jobName = 'test') {
     if (key === 'uses') step.uses = yamlScalar(value);
     else if (key === 'run') step.run = value.trim() === '|' ? '' : value.trim();
     else if (key === 'with') step.with = {};
+    else if (key === 'env') step.env = {};
+    step.section = ['with', 'env'].includes(key) ? key : null;
   };
   for (const line of jobLines.slice(stepsStart + 1)) {
     if (/^ {6}- /.test(line)) {
       if (current) steps.push(current);
-      current = { lines: [line.slice(8)], uses: '', run: '', with: {} };
+      current = { lines: [line.slice(8)], uses: '', run: '', with: {}, env: {}, section: null };
       applyProperty(current, line.slice(8));
       continue;
     }
@@ -54,9 +57,9 @@ function parseJobSteps(source, jobName = 'test') {
       applyProperty(current, content);
       continue;
     }
-    if (/^ {10}[A-Za-z0-9_-]+:/.test(line) && current.with) {
+    if (/^ {10}[A-Za-z0-9_-]+:/.test(line) && current.section) {
       const match = /^ {10}([A-Za-z0-9_-]+):\s*(.*)$/.exec(line);
-      if (match) current.with[match[1]] = yamlScalar(match[2]);
+      if (match) current[current.section][match[1]] = yamlScalar(match[2]);
       continue;
     }
     if (/^ {10}/.test(line)) {
@@ -167,5 +170,30 @@ describe('GitHub Actions CI workflow', () => {
     ).toBe(true);
     expect(releaseCheck.run).not.toContain('--skip-commands');
     expect(releaseCheck.run).not.toMatch(/\b(?:npm publish|git tag|gh release)\b/);
+  });
+
+  it('checks out pinned TEA 4.10.3 and exposes it to the release gate', () => {
+    const teaCheckout = stepIndex(
+      (step) =>
+        step.uses.startsWith('actions/checkout@') &&
+        step.with.repository === 'bmad-code-org/bmad-method-test-architecture-enterprise',
+    );
+    const releaseCheck = stepIndex((step) =>
+      /(?:npm run release:check|node scripts\/release-check\.mjs)/.test(step.run),
+    );
+    expect(teaCheckout, 'must check out the TEA reference repository').toBeGreaterThanOrEqual(0);
+    expect(steps[teaCheckout].with.ref, 'TEA reference must be pinned to v4.10.3').toBe(
+      PINNED_TEA_V4103,
+    );
+    expect(steps[teaCheckout].with.path, 'TEA reference must live under .bmad-tea').toBe(
+      '.bmad-tea',
+    );
+    expect(teaCheckout, 'TEA must be available before the release check').toBeLessThan(
+      releaseCheck,
+    );
+    expect(steps[releaseCheck].env.BMAD_TEA_ROOT).toBe(
+      ['$', '{{ github.workspace }}/.bmad-tea/skills'].join(''),
+    );
+    expect(readFileSync(join(ROOT, '.gitignore'), 'utf8').split(/\r?\n/)).toContain('.bmad-tea/');
   });
 });

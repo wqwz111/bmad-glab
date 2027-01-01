@@ -37,8 +37,18 @@ jobs:
         run: |
           uv run _bmad/scripts/resolve_config.py --project-root . --check
           uv run _bmad/method/scripts/tickets.py --project-root . status _bmad-output/initiative-bmad-glab
+
+      # TEA gate reads BMAD_TEA_ROOT; pin the release this module is validated against.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          repository: bmad-code-org/bmad-method-test-architecture-enterprise
+          # Pinned to a commit: the job runs this repository's validators, and a tag can be moved.
+          ref: c54253c304c812c7e6ac8a313378a526b019c73d # v4.10.3
+          path: .bmad-tea
       # Run before the external BMAD checkout so release-check still sees a clean worktree.
       - name: Read-only release check
+        env:
+          BMAD_TEA_ROOT: ${{ github.workspace }}/.bmad-tea/skills
         run: npm run release:check
 
       # BMad's own validators, from the release this module is tested with. BMad's
