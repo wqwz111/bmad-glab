@@ -17,7 +17,7 @@ node scripts/release-check.mjs
 
 ## GitHub Actions CI 门禁
 
-GitHub Actions 在干净的 `ubuntu-latest` checkout 上运行。CI 保留完整 Git 历史以满足 TEA source SHA 校验，并先安装 Node.js 22 与 `uv`，再执行全量测试与 BMAD 脚本；门禁覆盖 `npm run check`、`npm test`、`npm run test:host-compat`、`npm run test:host-adapter`、BMAD 配置与工单树校验、只读 `npm run release:check`，使用 pinned TEA v4.10.3 通过 `BMAD_TEA_ROOT` 提供 TEA gate 依赖，并使用 pinned BMAD v7.2.1 执行 module manifest 与全部 skill 的 strict 校验。CI 不得依赖本机预装工具或未提交文件。
+GitHub Actions 在干净的 `ubuntu-latest` checkout 上运行。CI 保留完整 Git 历史以满足 TEA source SHA 校验，并先安装 Node.js 22 与 `uv`，再执行全量测试与 BMAD 脚本；门禁覆盖 `npm run check`、`npm test`、`npm run test:host-compat`、`npm run test:host-adapter`、BMAD 配置与工单树校验、只读 `npm run release:check`，使用 pinned TEA v4.10.3（移动到 `$RUNNER_TEMP` 并通过 `BMAD_TEA_ROOT` 提供，避免 Vitest 扫描其测试夹具），并使用 pinned BMAD v7.2.1 执行 module manifest 与全部 skill 的 strict 校验。CI 不得依赖本机预装工具或未提交文件。
 
 ## 真实边界策略
 

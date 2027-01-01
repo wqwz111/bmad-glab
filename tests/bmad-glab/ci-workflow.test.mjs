@@ -188,11 +188,14 @@ describe('GitHub Actions CI workflow', () => {
     expect(steps[teaCheckout].with.path, 'TEA reference must live under .bmad-tea').toBe(
       '.bmad-tea',
     );
-    expect(teaCheckout, 'TEA must be available before the release check').toBeLessThan(
-      releaseCheck,
+    const relocateTea = stepIndex(
+      (step) => step.run.includes('mv .bmad-tea') && step.run.includes('$RUNNER_TEMP/bmad-tea'),
     );
+    expect(relocateTea, 'TEA must be moved outside the test workspace').toBeGreaterThanOrEqual(0);
+    expect(teaCheckout, 'TEA checkout must precede relocation').toBeLessThan(relocateTea);
+    expect(relocateTea, 'TEA relocation must precede the release check').toBeLessThan(releaseCheck);
     expect(steps[releaseCheck].env.BMAD_TEA_ROOT).toBe(
-      ['$', '{{ github.workspace }}/.bmad-tea/skills'].join(''),
+      ['$', '{{ runner.temp }}/bmad-tea/skills'].join(''),
     );
     expect(readFileSync(join(ROOT, '.gitignore'), 'utf8').split(/\r?\n/)).toContain('.bmad-tea/');
   });
