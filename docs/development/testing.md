@@ -7,12 +7,17 @@ npm ci
 npm run check
 npm test
 npm run test:host-compat
+npm run test:host-adapter
 uv run _bmad/scripts/resolve_config.py --project-root . --check
 uv run _bmad/method/scripts/tickets.py --project-root . status _bmad-output/initiative-bmad-glab
 uv run _bmad/method/scripts/tickets.py --project-root . trace _bmad-output/initiative-bmad-glab
 node skills/bmad-glab-autopilot/scripts/autopilot.mjs --check --strict --policy skills/bmad-glab-autopilot/assets/glab-intake.toml
 node scripts/release-check.mjs
 ~~~
+
+## GitHub Actions CI 门禁
+
+GitHub Actions 在干净的 `ubuntu-latest` checkout 上运行。CI 保留完整 Git 历史以满足 TEA source SHA 校验，并先安装 Node.js 22 与 `uv`，再执行全量测试与 BMAD 脚本；门禁覆盖 `npm run check`、`npm test`、`npm run test:host-compat`、`npm run test:host-adapter`、BMAD 配置与工单树校验、只读 `npm run release:check`，并使用 pinned BMAD v7.2.1 执行 module manifest 与全部 skill 的 strict 校验。CI 不得依赖本机预装工具或未提交文件。
 
 ## 真实边界策略
 
@@ -36,6 +41,7 @@ node scripts/release-check.mjs
 | Feedback 收集/分析/接纳 | feedback-acceptance.test.mjs |
 | Consume、review 阶段、auto-merge | autopilot-consume.test.mjs |
 | 安装器与 webhook relay | installer.test.mjs、webhook-release.test.mjs |
+| GitHub Actions 质量门禁 | ci-workflow.test.mjs |
 | 安全硬化、TEA/CI/token 边界与跨模块回归 | hardening.test.mjs |
 
 ## TEA 4.10.3 门禁
@@ -48,11 +54,11 @@ node scripts/release-check.mjs
 
 ## 未在线验证的边界
 
-本机没有真实 GitLab 项目、glab 或凭据，也没有真实 OpenCode v2。以下项目在最终结果中必须标为 NOT VERIFIED 或需维护者补做：
+本机测试不能替代远端验证。以下项目在没有真实执行结果时，最终结果必须标为 NOT VERIFIED：
 
 - 真实 GitLab.com/Self-Managed API 权限、组织成员接口、CI Runner 变量隔离与 auto-merge 行为；
 - 真实 OpenCode v2 进程加载与 UI 发现；
-- 真实 GitHub Actions dogfood 工作流运行；
+- 真实 GitHub Actions dogfood 工作流（须以 `origin/main` 上实际 run 结论为准，本地测试不得冒充远端通过）；
 - 真实模型 provider 的网络响应格式与峰谷计费。
 
 本地契约测试通过不代表上述在线环境已经验证。

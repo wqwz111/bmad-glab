@@ -17,6 +17,7 @@ npm ci
 npm run check
 npm test
 npm run test:host-compat
+npm run test:host-adapter
 npm run release:check
 uv run _bmad/scripts/resolve_config.py --project-root . --check
 uv run _bmad/method/scripts/tickets.py --project-root . status
