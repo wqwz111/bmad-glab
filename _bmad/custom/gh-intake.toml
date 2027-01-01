@@ -1,0 +1,130 @@
+# 本仓库 dogfood 策略：使用 bmad-gh 管理 GitHub Issues。
+# 保守默认：不自动合并，外部反馈关闭；产品实现面向 GitLab。
+version = 2
+enabled = true
+timezone = "Asia/Shanghai"
+
+[intake]
+mode = "assist"
+admission = "issue_first"
+default_target = "backlog"
+content_drift = "hold"
+legacy_backfill = "closed"
+
+[intake.type_labels]
+story = ["story", "type:story"]
+spike = ["spike", "type:spike"]
+bug = ["bug", "type:bug"]
+epic = ["epic", "type:epic"]
+
+[intake.triage]
+mode = "off"
+model_profile = "triage"
+author_associations = ["OWNER", "MEMBER", "COLLABORATOR"]
+require_human_for = ["external_feedback", "high_risk", "needs_clarification"]
+
+[intake.external_feedback]
+enabled = false
+require_human_acceptance = true
+auto_accept_low_risk = false
+author_associations = ["NONE", "CONTRIBUTOR", "FIRST_TIME_CONTRIBUTOR", "FIRST_TIMER"]
+max_body_chars = 12000
+max_comments = 50
+max_per_run = 10
+max_per_author_open = 3
+
+[intake.external_feedback.acceptance]
+author_associations = ["OWNER", "MEMBER"]
+
+[intake.external_feedback.analysis]
+model_profile = "feedback"
+max_attempts = 2
+timeout_seconds = 60
+max_output_chars = 64000
+
+[intake.external_feedback.status_labels]
+new = "feedback:new"
+proposed = "feedback:proposed"
+needs_clarification = "feedback:needs-clarification"
+
+[intake.control]
+command_users = "maintainers"
+human_gate_labels = ["needs-human"]
+lease_ttl_minutes = 180
+
+[consume]
+mode = "assist"
+statuses = ["backlog", "ready"]
+max_parallel = 3
+max_attempts = 3
+implement_timeout_minutes = 90
+review_timeout_minutes = 60
+retry_backoff_minutes = 30
+scope_labels = []
+exclude_labels = ["needs-human"]
+auto_merge = false
+require_ci_green = true
+max_changed_files = 40
+allowed_paths = []
+forbid_paths = [".git/**", "_bmad/custom/*.user.toml", "_bmad/custom/bmad-state.user.toml", "_bmad/render/**", "_bmad/custom/gh-intake.toml", ".github/workflows/ci.yml", "**/*.pem", "**/*.key"]
+max_daily_runs = 20
+accept_unmerged_close = false
+ci_timeout_minutes = 60
+
+[models.roles]
+triage = "triage"
+plan = "deepseek"
+implement = "deepseek"
+review = "deepseek"
+feedback_analysis = "feedback"
+
+[models.profiles.triage]
+provider = "deepseek"
+model = "deepseek-flash"
+base_url = "https://api.deepseek.com/"
+api_key_env = "TRIAGE_API_KEY"
+reasoning_effort = "high"
+wire_api = "responses"
+supports_standalone_web_search = false
+
+[models.profiles.deepseek]
+provider = "deepseek"
+model = "deepseek-flash"
+review_model = "deepseek-flash"
+base_url = "https://api.deepseek.com/"
+api_key_env = "DEEPSEEK_API_KEY"
+reasoning_effort = "high"
+wire_api = "responses"
+supports_standalone_web_search = true
+
+[models.profiles.feedback]
+provider = "deepseek"
+model = "deepseek-flash"
+base_url = "https://api.deepseek.com/"
+api_key_env = "EXTERNAL_FEEDBACK_API_KEY"
+reasoning_effort = "high"
+wire_api = "responses"
+supports_standalone_web_search = false
+
+[schedule]
+tick = "*/30 * * * *"
+on_outside_window = "pause"
+fallback_profile = "deepseek"
+allow_inflight_finish = true
+
+[[schedule.windows]]
+name = "offpeak"
+timezone = "Asia/Shanghai"
+days = ["mon", "tue", "wed", "thu", "fri"]
+start = "00:00"
+end = "24:00"
+model_profile = "deepseek"
+
+[[schedule.windows]]
+name = "weekend"
+timezone = "Asia/Shanghai"
+days = ["sat", "sun"]
+start = "00:00"
+end = "24:00"
+model_profile = "deepseek"
+

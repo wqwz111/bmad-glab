@@ -1,0 +1,5 @@
+# 本仓库自身由 bmad-gh 与 GitHub Issues 管理；产品实现面向 GitLab。
+[tickets]
+store = "github"
+repo = ""
+

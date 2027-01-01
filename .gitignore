@@ -1,0 +1,19 @@
+node_modules/
+coverage/
+.bmad-help-setup-modules.toml
+.DS_Store
+.idea/
+*.tgz
+
+# 渲染缓存和个人配置留在本机；BMAD 团队配置与工单树纳入版本控制。
+_bmad/render/
+_bmad/custom/*.user.toml
+_bmad/custom/bmad-state.user.toml
+_bmad-output/*
+!_bmad-output/initiative-bmad-glab/
+!_bmad-output/spec-*.md
+!_bmad-output/*-result.md
+!_bmad-output/test-artifacts/
+
+# bmad-glab 本地同步状态
+_bmad-output/.bmad-glab/

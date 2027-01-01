@@ -1,0 +1,61 @@
+# bmad-glab 团队级跨 skill 规则。
+[[rules]]
+id = "simplified-chinese-workflows"
+match = [
+  "bmad-advanced-elicitation",
+  "bmad-brainstorming",
+  "bmad-deep-recon",
+  "bmad-distill",
+  "bmad-facilitate",
+  "bmad-forge-idea",
+  "bmad-party-mode",
+  "bmad-review",
+  "bmad-tea-automate",
+  "bmad-tea-evaluate",
+  "bmad-tea-framework",
+  "bmad-tea-nfr",
+  "bmad-tea-test-design",
+  "bmad-tea-test-review",
+  "bmad-tea-trace",
+  "bmad-build",
+  "bmad-build-auto",
+  "bmad-code-review",
+  "bmad-project-context",
+  "bmad-retrospective",
+  "bmad-walkthrough",
+]
+surface = "workflow"
+
+[rules.workflow]
+persistent_facts = [
+  "所有 BMAD 产物（tickets/GitHub issues、spec、plan、review 记录、result 文档、repo-native docs、README/docs 更新）默认使用简体中文；仓库级规则可覆盖。",
+  "简体中文 BMAD 产物中的代码、命令、标识符、路径、分支名、标签名与提交类型前缀保持英文或仓库原有写法。",
+  "非平凡改动先写或更新 _bmad-output/spec-*.md，按固定 TEA 4.10.3 门禁执行测试设计、RED→GREEN、test-review 与 trace。",
+  "实现批次采用 review=high：四个独立角度（对照控制流、跨文件、测试缺口、契约标准）加一次 fresh gap sweep；Autopilot 无人值守路径不得接受手工 waiver。",
+  "本仓库由 GitHub milestones/issues 跟踪；产品能力面向 GitLab，验证使用 fake glab、临时 Git 仓库与契约测试，并明确是否缺少真实 GitLab 在线验证。",
+  "不得创建 tag、GitHub Release 或 GitLab Release；只有维护者显式执行发布。",
+]
+
+[[rules]]
+id = "simplified-chinese-agents"
+match = [
+  "bmad-agent-analyst",
+  "bmad-agent-architect",
+  "bmad-agent-dev",
+  "bmad-agent-pm",
+  "bmad-agent-po",
+  "bmad-agent-ux-designer",
+  "bmad-tea",
+  "bmad-toolsmith",
+]
+surface = "agent"
+
+[rules.agent]
+persistent_facts = [
+  "所有 BMAD 产物（tickets/GitHub issues、spec、plan、review 记录、result 文档、repo-native docs、README/docs 更新）默认使用简体中文；仓库级规则可覆盖。",
+  "简体中文 BMAD 产物中的代码、命令、标识符、路径、分支名、标签名与提交类型前缀保持英文或仓库原有写法。",
+  "非平凡改动先写或更新 _bmad-output/spec-*.md，按固定 TEA 4.10.3 门禁执行测试设计、RED→GREEN、test-review 与 trace。",
+  "实现批次采用 review=high：四个独立角度加一次 fresh gap sweep。",
+  "本仓库由 GitHub milestones/issues 跟踪；产品能力面向 GitLab，验证使用 fake glab、临时 Git 仓库与契约测试。",
+]
+

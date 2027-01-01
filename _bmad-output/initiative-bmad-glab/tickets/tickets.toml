@@ -1,0 +1,35 @@
+[[epic]]
+id = 1
+slug = "epic-control-plane"
+title = "GitLab 控制面与工程基线"
+description = "建立 Node 工程、三宿主包装、GitLab 项目边界、Sofia 工单 store、共享原子 Ops、Issue Links/MR/CI 契约与 TEA/Story Context/Init 基线。"
+covers = ["CAP-1"]
+okrs = ["OKR-1","OKR-2"]
+
+[[epic]]
+id = 2
+slug = "epic-manual-delivery"
+title = "手工交付闭环与 13 个 GitLab Skills"
+description = "交付 Story Build、Open MR、Review、MR Check、Sync、Content Sync、Setup CI 及其 CI/触发语义，支持 worktree、TEA、合并证明和跨项目边界。"
+covers = ["CAP-2"]
+okrs = ["OKR-1","OKR-2","OKR-3"]
+after = [{ epic = 1, needs = "GitLab 仓库边界、Ops 与上下文基线" }]
+
+[[epic]]
+id = 3
+slug = "epic-autopilot-feedback"
+title = "Autopilot、统一 Intake 与外部反馈"
+description = "交付 v2 策略、统一 Intake/reducer/lease、隔离模型 triage 与外部反馈提案、显式接纳、受控消费、自动合并守卫和默认安装器。"
+covers = ["CAP-3"]
+okrs = ["OKR-4","OKR-5"]
+after = [{ epic = 2, needs = "手工交付、Sync 与 CI 模板" }]
+
+[[epic]]
+id = 4
+slug = "epic-docs-validation"
+title = "文档、宿主兼容、验证与 v0.1.0 交付"
+description = "完成中文文档套件、仓库治理、三宿主兼容与打包检查、全量测试/trace/评审，并精确维护 GitHub milestones/issues。"
+covers = ["CAP-4"]
+okrs = ["OKR-6"]
+after = [{ epic = 3, needs = "全部产品能力实现" }]
+

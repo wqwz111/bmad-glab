@@ -1,0 +1,10 @@
+node_modules/
+coverage/
+.bmad-help-setup-modules.toml
+.DS_Store
+.idea/
+*.tgz
+_bmad/render/
+_bmad/custom/*.user.toml
+_bmad/custom/bmad-state.user.toml
+_bmad-output/.bmad-glab/

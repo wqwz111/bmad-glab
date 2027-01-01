@@ -1,0 +1,105 @@
+{
+  "repo": "wqwz111/bmad-glab",
+  "milestones": {
+    "Initiative: bmad-glab 0.1.0": 6,
+    "Epic 1 — GitLab 控制面与工程基线": 7,
+    "Epic 2 — 手工交付闭环与 13 个 GitLab Skills": 8,
+    "Epic 3 — Autopilot、统一 Intake 与外部反馈": 9,
+    "Epic 4 — 文档、宿主兼容、验证与 v0.1.0 交付": 10
+  },
+  "epics": {
+    "epic-control-plane": {
+      "id": 1,
+      "number": 1
+    },
+    "epic-manual-delivery": {
+      "id": 2,
+      "number": 2
+    },
+    "epic-autopilot-feedback": {
+      "id": 3,
+      "number": 3
+    },
+    "epic-docs-validation": {
+      "id": 4,
+      "number": 4
+    }
+  },
+  "stories": {
+    "1.1": {
+      "epic": "epic-control-plane",
+      "number": 5,
+      "path": "_bmad-output/initiative-bmad-glab/tickets/epic-control-plane/tickets/story-project-baseline-packaging.md"
+    },
+    "1.2": {
+      "epic": "epic-control-plane",
+      "number": 6,
+      "path": "_bmad-output/initiative-bmad-glab/tickets/epic-control-plane/tickets/story-gitlab-repo-store-mapping.md"
+    },
+    "1.3": {
+      "epic": "epic-control-plane",
+      "number": 7,
+      "path": "_bmad-output/initiative-bmad-glab/tickets/epic-control-plane/tickets/story-gitlab-ops-links-ci.md"
+    },
+    "1.4": {
+      "epic": "epic-control-plane",
+      "number": 8,
+      "path": "_bmad-output/initiative-bmad-glab/tickets/epic-control-plane/tickets/story-context-init-tea-gate.md"
+    },
+    "2.1": {
+      "epic": "epic-manual-delivery",
+      "number": 9,
+      "path": "_bmad-output/initiative-bmad-glab/tickets/epic-manual-delivery/tickets/story-build-guards-handoff.md"
+    },
+    "2.2": {
+      "epic": "epic-manual-delivery",
+      "number": 10,
+      "path": "_bmad-output/initiative-bmad-glab/tickets/epic-manual-delivery/tickets/story-open-mr-review-mr-check.md"
+    },
+    "2.3": {
+      "epic": "epic-manual-delivery",
+      "number": 11,
+      "path": "_bmad-output/initiative-bmad-glab/tickets/epic-manual-delivery/tickets/story-sync-content-sync.md"
+    },
+    "2.4": {
+      "epic": "epic-manual-delivery",
+      "number": 12,
+      "path": "_bmad-output/initiative-bmad-glab/tickets/epic-manual-delivery/tickets/story-setup-ci-triggers-relay.md"
+    },
+    "3.1": {
+      "epic": "epic-autopilot-feedback",
+      "number": 13,
+      "path": "_bmad-output/initiative-bmad-glab/tickets/epic-autopilot-feedback/tickets/story-policy-intake-reducer-migration.md"
+    },
+    "3.2": {
+      "epic": "epic-autopilot-feedback",
+      "number": 14,
+      "path": "_bmad-output/initiative-bmad-glab/tickets/epic-autopilot-feedback/tickets/story-isolated-triage-pipeline.md"
+    },
+    "3.3": {
+      "epic": "epic-autopilot-feedback",
+      "number": 15,
+      "path": "_bmad-output/initiative-bmad-glab/tickets/epic-autopilot-feedback/tickets/story-feedback-intake-acceptance.md"
+    },
+    "3.4": {
+      "epic": "epic-autopilot-feedback",
+      "number": 16,
+      "path": "_bmad-output/initiative-bmad-glab/tickets/epic-autopilot-feedback/tickets/story-autopilot-consume-merge-installer.md"
+    },
+    "4.1": {
+      "epic": "epic-docs-validation",
+      "number": 17,
+      "path": "_bmad-output/initiative-bmad-glab/tickets/epic-docs-validation/tickets/story-docs-architecture-governance.md"
+    },
+    "4.2": {
+      "epic": "epic-docs-validation",
+      "number": 18,
+      "path": "_bmad-output/initiative-bmad-glab/tickets/epic-docs-validation/tickets/story-host-packaging-release-check.md"
+    },
+    "4.3": {
+      "epic": "epic-docs-validation",
+      "number": 19,
+      "path": "_bmad-output/initiative-bmad-glab/tickets/epic-docs-validation/tickets/story-full-validation-review-delivery.md"
+    }
+  }
+}

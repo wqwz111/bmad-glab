@@ -1,0 +1,56 @@
+[[entry]]
+id = 1
+type = "story"
+title = "策略 v2、统一 Intake、Reducer、租约与迁移审计"
+description = "策略 v2、统一 Intake、Reducer、租约与迁移审计 以可测试的 GitLab 边界实现，并在失败时保持零写入或安全恢复。"
+verify = "运行对应自动化测试与命令行契约，确认成功路径、失败路径、幂等性和跨项目边界。"
+covers = ["E03-REQ-01","E03-REQ-02","E03-REQ-03","E03-REQ-05"]
+okrs = ["OKR-4","OKR-5"]
+invariants = ["INV-1","INV-2","INV-3"]
+after = []
+hitl = false
+risk = "high"
+refine = true
+
+[[entry]]
+id = 2
+type = "story"
+title = "隔离 Triage 模型 Pipeline 与 Proposal 校验"
+description = "隔离 Triage 模型 Pipeline 与 Proposal 校验 以可测试的 GitLab 边界实现，并在失败时保持零写入或安全恢复。"
+verify = "运行对应自动化测试与命令行契约，确认成功路径、失败路径、幂等性和跨项目边界。"
+covers = ["E03-REQ-04"]
+okrs = ["OKR-4","OKR-5"]
+invariants = ["INV-3"]
+after = [1,"2.3"]
+hitl = false
+risk = "high"
+refine = true
+
+[[entry]]
+id = 3
+type = "story"
+title = "外部反馈模板、模型提案与显式接纳"
+description = "外部反馈模板、模型提案与显式接纳 以可测试的 GitLab 边界实现，并在失败时保持零写入或安全恢复。"
+verify = "运行对应自动化测试与命令行契约，确认成功路径、失败路径、幂等性和跨项目边界。"
+covers = ["E03-REQ-06","E03-REQ-07","E03-REQ-08"]
+okrs = ["OKR-4","OKR-5"]
+invariants = ["INV-1","INV-2","INV-3"]
+after = [1]
+hitl = false
+risk = "high"
+refine = true
+
+[[entry]]
+id = 4
+type = "story"
+title = "Autopilot 消费、自动合并守卫与默认安装器"
+description = "Autopilot 消费、自动合并守卫与默认安装器 以可测试的 GitLab 边界实现，并在失败时保持零写入或安全恢复。"
+verify = "运行对应自动化测试与命令行契约，确认成功路径、失败路径、幂等性和跨项目边界。"
+covers = ["E03-REQ-09","E03-REQ-10","E03-REQ-11"]
+okrs = ["OKR-4","OKR-5"]
+invariants = ["INV-1","INV-3"]
+after = [1,2,3,"2.4"]
+hitl = false
+risk = "high"
+refine = true
+

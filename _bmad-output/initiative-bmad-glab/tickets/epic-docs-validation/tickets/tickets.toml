@@ -1,0 +1,42 @@
+[[entry]]
+id = 1
+type = "story"
+title = "文档、架构、能力矩阵与仓库治理"
+description = "文档、架构、能力矩阵与仓库治理 以可测试的 GitLab 边界实现，并在失败时保持零写入或安全恢复。"
+verify = "运行对应自动化测试与命令行契约，确认成功路径、失败路径、幂等性和跨项目边界。"
+covers = ["E04-REQ-01","E04-REQ-02"]
+okrs = ["OKR-6"]
+invariants = ["INV-4","INV-5"]
+after = []
+hitl = false
+risk = "medium"
+refine = true
+
+[[entry]]
+id = 2
+type = "story"
+title = "三宿主兼容、打包与只读发布检查"
+description = "三宿主兼容、打包与只读发布检查 以可测试的 GitLab 边界实现，并在失败时保持零写入或安全恢复。"
+verify = "运行对应自动化测试与命令行契约，确认成功路径、失败路径、幂等性和跨项目边界。"
+covers = ["E04-REQ-03"]
+okrs = ["OKR-6"]
+invariants = ["INV-4","INV-5"]
+after = [1]
+hitl = false
+risk = "medium"
+refine = true
+
+[[entry]]
+id = 3
+type = "story"
+title = "全量验证、TEA/BMAD 门禁、独立评审与 Dogfood 交付"
+description = "全量验证、TEA/BMAD 门禁、独立评审与 Dogfood 交付 以可测试的 GitLab 边界实现，并在失败时保持零写入或安全恢复。"
+verify = "运行对应自动化测试与命令行契约，确认成功路径、失败路径、幂等性和跨项目边界。"
+covers = ["E04-REQ-04","E04-REQ-05","E04-REQ-06"]
+okrs = ["OKR-6"]
+invariants = ["INV-4","INV-5"]
+after = [2,"3.4"]
+hitl = false
+risk = "high"
+refine = true
+
