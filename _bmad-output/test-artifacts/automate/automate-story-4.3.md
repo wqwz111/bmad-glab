@@ -1,14 +1,14 @@
 # Test Automation Evidence: Story 4.3
 
 **Run key:** story-4.3  
-**Source commit:** c6d487f3e9fb7362a4d9a50d930b3cfd4a98e298  
+**Source commit:** 453bac2c6039990d36863299ef4be56e9adb64de  
 **Status:** Completed
 
 ## Automated Execution
 
 | Check | Result |
 | --- | --- |
-| `npm test` | 15 test files passed, 120 tests passed |
+| `npm test` | 15 test files passed, 121 tests passed |
 | `npm run check` | Biome check passed over 49 files |
 | `npm run test:host-compat` | passed: Codex, OpenCode v2, BMAD module |
 | `npm run test:host-adapter` | passed: 14 skill directories discovered, 0 skipped |
