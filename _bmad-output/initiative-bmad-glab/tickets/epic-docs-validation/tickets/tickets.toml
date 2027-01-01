@@ -40,3 +40,16 @@ hitl = false
 risk = "high"
 refine = true
 
+[[entry]]
+id = 4
+type = "bug"
+title = "修复 CI 环境顺序、质量门禁与 GitHub 交付跟踪缺陷"
+description = "修复 0.1.0 交付后发现的 GitHub Actions CI 环境顺序与质量门禁缺口，并完成里程碑、历史关闭审计与真实 run 核验。"
+verify = "在干净 checkout 环境运行 CI 全部门禁，新增 workflow 回归测试在旧配置 RED、修复后 GREEN；核验 GitHub Actions 真实 run、milestone 状态与 bmad-gh 关闭确认标记。"
+covers = ["E04-REQ-04", "E04-REQ-05", "E04-REQ-06"]
+okrs = ["OKR-6"]
+invariants = ["INV-4","INV-5"]
+after = ["4.3"]
+hitl = false
+risk = "high"
+refine = true

@@ -3,7 +3,7 @@
   "collection_status": "COLLECTED",
   "gate_status": "PASS",
   "gate_basis": "priority_thresholds",
-  "source_sha": "453bac2c6039990d36863299ef4be56e9adb64de",
+  "source_sha": "772c6cca1492db3a931ce90775535e3ea16debaf",
   "runKey": "story-4.3",
   "target": {
     "type": "story",

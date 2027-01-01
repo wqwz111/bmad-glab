@@ -2,11 +2,11 @@
 
 **runKey:** story-4.3  
 **targetId:** 4.3  
-**source_sha:** 453bac2c6039990d36863299ef4be56e9adb64de
+**source_sha:** 772c6cca1492db3a931ce90775535e3ea16debaf
 
 ## Executive Summary
 
-The verification suite combines pure contract tests, temporary repositories with real Git and BMAD commands, and fake-GitLab API boundaries. Strengths include explicit negative-path tests, secret-envelope isolation checks, failure-path assertions, and a clean separation between local contract verification and online GitLab verification.
+The verification suite combines pure contract tests, temporary repositories with real Git and BMAD commands, and fake-GitLab API boundaries. Strengths include explicit negative-path tests, secret-envelope isolation checks, failure-path assertions, clean-runner CI contract checks, and a clean separation between local contract verification and online GitLab verification.
 
 **Recommendation**: Approve
 
@@ -21,6 +21,7 @@ The verification suite combines pure contract tests, temporary repositories with
 | Project boundaries | Generic tokens or ignored duplicate tracker ids could cross project boundaries | Added dedicated CI issue-token guard, duplicate detection, remote IID equality and strict path checks |
 | Input isolation | Untrusted issue text could inject prompt delimiters or model keys | Added JSON escaping, truncation and broad secret-key rejection |
 | TEA gate | Matrix, stage files and source commits were insufficiently validated | Added exact trace paths, symlink containment, final test-design selection, test-review recommendation consistency and TEA 4.10.3 schema fields |
+| CI environment parity | `setup-uv` ran after `npm test`; clean CI lacked `uv`; host adapter, pinned BMAD validation and full release check were missing; shallow checkout could hide TEA source history | Reordered CI, added all required gates, set `fetch-depth: 0`, and added `ci-workflow.test.mjs` with RED 3/4 on `f49f780` and GREEN 4/4 after fix |
 | Test reliability | Long end-to-end tests exceeded the default timeout under load | Added explicit 30-second Vitest timeout without weakening assertions |
 
 ## Decision

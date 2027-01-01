@@ -36,6 +36,7 @@ Epic 4 proves that the GitLab product described in Epics 1–3 is installable, d
 | R-4-4 | Release check mutates repository or version declarations drift | 7 | P1 | `tests/bmad-glab/webhook-release.test.mjs`, read-only `scripts/release-check.mjs` |
 | R-4-5 | Dogfood tracking state diverges from implementation | 8 | P0 | GitHub milestones/issues plus `_bmad-output/initiative-bmad-glab` status/trace validation |
 | R-4-6 | Real GitLab behavior is overstated | 6 | P1 | Explicit NOT VERIFIED boundary in README, docs, result and final report |
+| R-4-7 | Clean CI runner lacks `uv`, shallow checkout hides TEA source history, or quality gates run out of order | 10 | P0 | `tests/bmad-glab/ci-workflow.test.mjs`; `setup-uv` before tests; `fetch-depth: 0`; host adapter, pinned BMAD v7.2.1 and full release check |
 
 ## Test Approach
 
@@ -43,7 +44,7 @@ Epic 4 proves that the GitLab product described in Epics 1–3 is installable, d
 - **Repository-boundary tests:** Temporary Git repositories, bare remotes, real `uv`/`tickets.py`, real branch/worktree/commit/push and fake `glab` state recording.
 - **Negative tests:** Cross-host/project mismatch, missing tokens, forged proposals, duplicate trackers, stale or expired leases, forbidden paths, dirty worktrees, stale MR heads, old merged MR proof, symlink escape and untrusted prompt delimiters.
 - **Host/package tests:** Codex manifest, OpenCode v2 transform and BMAD module routing/13 member skills; npm tarball contents and version alignment.
-- **Release checks:** Read-only version/tag/worktree checker plus full `npm test`, `npm run check`, host gates, BMAD validators and TEA gate.
+- **Release and CI checks:** Read-only version/tag/worktree checker plus full `npm test`, `npm run check`, host gates, BMAD validators and TEA gate; workflow contract test enforces clean-runner ordering, complete history and pinned tooling.
 
 ## Acceptance Plan
 
@@ -51,8 +52,8 @@ Epic 4 proves that the GitLab product described in Epics 1–3 is installable, d
 | --- | --- |
 | E04-REQ-01/02 docs and governance | `tests/bmad-glab/docs.test.mjs`, `tests/packaging.test.mjs`, `npm run check` |
 | E04-REQ-03 host packaging/release | host compatibility gate, adapter smoke, OpenCode v2.6.7 regression, `npm pack --dry-run` |
-| E04-REQ-04 full validation | `npm test`, `npm run check`, JS syntax checks, BMAD resolve/tickets checks |
-| E04-REQ-05 TEA/BMAD/review gates | this trace run, `validate-tea-gate.mjs`, independent review records in result |
-| E04-REQ-06 dogfood delivery | GitHub milestones/issues and final clean remote `main` state |
+| E04-REQ-04 full validation | `npm test`, `npm run check`, host compat/adapter, pinned BMAD validators, `ci-workflow.test.mjs`, BMAD resolve/tickets checks |
+| E04-REQ-05 TEA/BMAD/review gates | this trace run, `validate-tea-gate.mjs`, full `release:check`, independent review records in result |
+| E04-REQ-06 dogfood delivery | GitHub milestones/issues, accepted unmerged-close audit, real Actions run and final clean remote `main` state |
 
-Verify: 运行 `npm run check`、`npm test`、`npm run test:host-compat`、`npm run test:host-adapter`、`npm run test:opencode-v2` 与 `npm run release:check`。
+Verify: 运行 `npm run check`、`npm test`、`npm run test:host-compat`、`npm run test:host-adapter`、`npm run test:opencode-v2`、pinned BMAD v7.2.1 validators 与 `npm run release:check`。
