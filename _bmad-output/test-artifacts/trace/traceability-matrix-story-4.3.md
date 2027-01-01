@@ -8,15 +8,15 @@ targetLabel: 'Story 4.3 — 全量验证、TEA/BMAD 门禁、独立评审与 Dog
 
 # Traceability Matrix & Gate Decision — Story 4.3
 
-**Source SHA:** 772c6cca1492db3a931ce90775535e3ea16debaf
+**Source SHA:** fb1f8e8fb589117e9b617fd585195688cd98013e
 **Run:** story-4.3
 
 ## Requirement Coverage
 
 | Requirement | Acceptance Evidence | Tests / Tooling | Status |
 | --- | --- | --- | --- |
-| E04-REQ-04 — full validation | 16 files / 125 tests, Biome, host gates, pinned BMAD validators and CI workflow regression pass | `tests/bmad-glab/*`, `tests/bmad-glab/ci-workflow.test.mjs`, `npm test`, `npm run check` | MET |
-| E04-REQ-05 — TEA/BMAD/review gates | fixed TEA 4.10.3 schema and containment checks; full release check, BMAD validators and reviews recorded | `validate-tea-gate.mjs`, `npm run release:check`, `tests/bmad-glab/init-tea.test.mjs`, `tests/bmad-glab/hardening.test.mjs` | MET |
+| E04-REQ-04 — full validation | 16 files / 126 tests, Biome, host gates, pinned BMAD validators and CI workflow regression pass | `tests/bmad-glab/*`, `tests/bmad-glab/ci-workflow.test.mjs`, `npm test`, `npm run check` | MET |
+| E04-REQ-05 — TEA/BMAD/review gates | pinned TEA 4.10.3 gate, fixed schema/containment checks, full release check, BMAD validators and reviews recorded | `validate-tea-gate.mjs`, `npm run release:check`, `tests/bmad-glab/init-tea.test.mjs`, `tests/bmad-glab/hardening.test.mjs` | MET |
 | E04-REQ-06 — dogfood delivery | GitHub milestones cleaned, unmerged-close accepted through bmad-gh, ticket tree synchronized, real Actions runs recorded | `tickets.py status`, bmad-gh audit/plan, GitHub Actions run records | MET |
 
 ## P0 / P1 Coverage

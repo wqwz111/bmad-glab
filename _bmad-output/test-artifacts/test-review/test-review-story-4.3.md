@@ -2,7 +2,7 @@
 
 **runKey:** story-4.3  
 **targetId:** 4.3  
-**source_sha:** 772c6cca1492db3a931ce90775535e3ea16debaf
+**source_sha:** fb1f8e8fb589117e9b617fd585195688cd98013e
 
 ## Executive Summary
 
@@ -21,7 +21,7 @@ The verification suite combines pure contract tests, temporary repositories with
 | Project boundaries | Generic tokens or ignored duplicate tracker ids could cross project boundaries | Added dedicated CI issue-token guard, duplicate detection, remote IID equality and strict path checks |
 | Input isolation | Untrusted issue text could inject prompt delimiters or model keys | Added JSON escaping, truncation and broad secret-key rejection |
 | TEA gate | Matrix, stage files and source commits were insufficiently validated | Added exact trace paths, symlink containment, final test-design selection, test-review recommendation consistency and TEA 4.10.3 schema fields |
-| CI environment parity | `setup-uv` ran after `npm test`; clean CI lacked `uv`; host adapter, pinned BMAD validation and full release check were missing; shallow checkout could hide TEA source history | Reordered CI, added all required gates, set `fetch-depth: 0`, and added `ci-workflow.test.mjs` with RED 3/4 on `f49f780` and GREEN 4/4 after fix |
+| CI environment parity | `setup-uv` ran after `npm test`; clean CI lacked `uv` and TEA 4.10.3; host adapter, pinned BMAD validation and full release check were missing; shallow checkout could hide TEA source history | Reordered CI, added pinned TEA v4.10.3 via `BMAD_TEA_ROOT`, pinned BMAD v7.2.1 validators, full release check, `fetch-depth: 0`, and `ci-workflow.test.mjs` with RED 3/4 on `f49f780` and GREEN 5/5 after fix |
 | Test reliability | Long end-to-end tests exceeded the default timeout under load | Added explicit 30-second Vitest timeout without weakening assertions |
 
 ## Decision

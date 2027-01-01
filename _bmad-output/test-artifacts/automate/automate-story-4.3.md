@@ -1,18 +1,19 @@
 # Test Automation Evidence: Story 4.3
 
 **Run key:** story-4.3
-**Source commit:** 772c6cca1492db3a931ce90775535e3ea16debaf
+**Source commit:** fb1f8e8fb589117e9b617fd585195688cd98013e
 **Status:** Completed
 
 ## Automated Execution
 
 | Check | Result |
 | --- | --- |
-| `npx vitest run tests/bmad-glab/ci-workflow.test.mjs` | RED on `f49f780`: 3/4 tests failed (uv order, host adapter, pinned BMAD validation); GREEN after fix: 4/4 passed |
-| `npm test` | 16 test files passed, 125 tests passed |
+| `npx vitest run tests/bmad-glab/ci-workflow.test.mjs` | RED on `f49f780`: 3/4 tests failed (uv order, host adapter, pinned BMAD validation); GREEN after fix: 5/5 passed including pinned TEA checkout/env |
+| `npm test` | 16 test files passed, 126 tests passed |
 | `npm run check` | Biome check passed over 50 files |
 | `npm run test:host-compat` | passed: Codex, OpenCode v2, BMAD module |
 | `npm run test:host-adapter` | passed: 14 skill directories discovered, 0 skipped |
+| Pinned TEA v4.10.3 checkout | `.bmad-tea` pinned to `c54253c304c812c7e6ac8a313378a526b019c73d`; `BMAD_TEA_ROOT` configured; TEA 4.10.3 gate PASS |
 | Pinned BMAD v7.2.1 validators | manifest validator passed (13 skills, 1 module, 1 knowledge doc); strict skill validator passed all 14 skill directories |
 | `npm run test:opencode-v2` | passed with installed OpenCode v2.6.7 |
 | JS syntax check | all `skills/`, `scripts/`, `tests/` `.mjs` files passed `node --check` |
