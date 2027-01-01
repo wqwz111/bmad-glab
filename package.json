@@ -1,0 +1,59 @@
+{
+  "name": "bmad-glab",
+  "version": "0.1.0",
+  "description": "BMad v7 GitLab workflow delivery for Codex CLI, OpenCode v2, and BMAD modules: issue-first intake, default Autopilot, worktrees, merge requests, and pipeline-aware status sync.",
+  "type": "module",
+  "main": "./.opencode/plugins/bmad-glab.js",
+  "exports": {
+    ".": "./.opencode/plugins/bmad-glab.js"
+  },
+  "files": [
+    ".agents",
+    ".codex-plugin",
+    ".opencode",
+    "host-adapter-contract.mjs",
+    "skills",
+    "index.js",
+    "README.md",
+    "LICENSE"
+  ],
+  "engines": {
+    "node": ">=22.0.0",
+    "opencode": ">=2.0.0"
+  },
+  "scripts": {
+    "check": "biome check .",
+    "release:check": "node scripts/release-check.mjs",
+    "test": "vitest run",
+    "test:host-adapter": "node scripts/host-adapter-contract.mjs",
+    "test:host-compat": "node scripts/host-compat-gate.mjs",
+    "test:opencode-v2": "node scripts/opencode-v2-regression.mjs",
+    "test:watch": "vitest"
+  },
+  "keywords": [
+    "bmad",
+    "bmad-v7",
+    "codex",
+    "codex-cli",
+    "opencode",
+    "gitlab",
+    "issues",
+    "merge-requests",
+    "worktrees",
+    "stories",
+    "project-management"
+  ],
+  "homepage": "https://github.com/wqwz111/bmad-glab#readme",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/wqwz111/bmad-glab.git"
+  },
+  "license": "MIT",
+  "author": {
+    "name": "bmad-glab contributors"
+  },
+  "devDependencies": {
+    "@biomejs/biome": "^2.6.6",
+    "vitest": "^5.1.0"
+  }
+}

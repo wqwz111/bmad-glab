@@ -1,0 +1,46 @@
+# Sofia GitLab Issues store for BMAD v7.2.1+.
+# BMAD reads [tickets] and [verbs]; keep this complete because BMAD has no built-in gitlab starter.
+
+description = "GitLab Issues through glab and REST API v4: milestones, type/status labels, relates_to links, is_blocked_by dependencies, and merge-request proof."
+
+[tickets]
+store = "gitlab"
+key = ""
+repo = ""
+host = ""
+access = """
+Use standard glab CLI or glab api against the GitLab instance. Every operation targets the configured issue project. For cross-project issue/code setups, use BMAD_GITLAB_ISSUE_TOKEN only for issue operations and BMAD_GITLAB_CODE_TOKEN only for code operations.
+"""
+fields = """
+risk is risk:low|risk:medium|risk:high; severity is P0-P3; type is epic|story|spike|bug; open status is backlog|in-progress|review. closed plus dropped means dropped; other closed issues require merged-MR proof before done.
+"""
+reference = """
+URLs are rendered as GitLab links. Cross-project issue identity is group/subgroup/project#iid. MRs use !iid.
+"""
+
+[verbs]
+setup = """
+Verify glab authentication for the target GitLab host. Ensure labels epic, story, spike, bug, backlog, in-progress, review, dropped, needs-human, risk:low, risk:medium, risk:high and P0-P3 exist in the issue project. Ensure milestones named for initiatives exist. Do not recolor existing labels.
+"""
+write = """
+Create issues in issueProject using POST /projects/:id/issues. Put tracker_id (IID) and remote (web URL) in the leaf immediately. Use milestone title for Initiative, type/status/risk labels, assignees, and relates_to link to the Epic issue. Add is_blocked_by links for after prerequisites. For done remove status labels and close; for dropped add dropped and close. Never add internal autopilot:* labels.
+"""
+query = """
+Read /projects/:issueProject/issues/:iid for labels, assignees, state, milestone, author and description. Read /links for relates_to parent and is_blocked_by dependencies. Read /closed_by plus the code project MR to verify merged completion. Children are issues whose type label and relates_to link identify the epic.
+"""
+
+[tickets.types]
+program = ""
+initiative = "milestone"
+epic = "epic"
+story = "story"
+spike = "spike"
+bug = "bug"
+
+[tickets.status]
+backlog = "backlog"
+in-progress = "in-progress"
+review = "review"
+done = "closed"
+dropped = "closed+dropped"
+

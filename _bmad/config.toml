@@ -8,9 +8,6 @@ design_system = ""
 [modules.method]
 repo_topology = "monorepo"
 
-[modules.bmad-glab]
-worktree_root = "{project-root}/../bmad-glab-worktrees"
-
 [modules.tea]
 test_artifacts = "{project-root}/_bmad-output/test-artifacts"
 tea_use_playwright_utils = "true"

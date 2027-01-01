@@ -1,0 +1,838 @@
+name: BMAD Intake
+
+# Installed by bmad-gh as the unified issue-first Intake workflow.
+# 规范配置为 _bmad/custom/gh-intake.toml；模型分析、写回与 consume 按 job 分离权限和密钥。
+# triage-analyze 优先读取独立 TRIAGE_API_KEY；仅官方 DeepSeek profile 缺失独立 secret 时，才在该隔离 job 内回退已有 DEEPSEEK_API_KEY。
+# 安装模板默认启用 intake/consume，但保持 auto_merge 关闭、外部反馈关闭，不创建任何内部状态标签。
+
+on:
+  issues:
+    types: [opened, edited, labeled, unlabeled, reopened, closed, assigned, unassigned]
+  issue_comment:
+    types: [created]
+  pull_request:
+    types: [opened, synchronize, reopened, ready_for_review, closed]
+  workflow_run:
+    # 列出本仓为 PR 产生检查的工作流；不要加入 BMAD Intake 自身，避免链式自触发。
+    workflows: [CI, OpenCode v2 Host Regression]
+    types: [completed]
+  schedule:
+    - cron: '*/30 * * * *'
+  workflow_dispatch:
+  repository_dispatch:
+    types: [bmad-autopilot-issue-event]
+
+permissions: {}
+# 顶层不授予写权限；每个 job 只声明自身需要的最小权限。
+
+jobs:
+  plan:
+    permissions:
+      contents: write
+      issues: write
+      pull-requests: write
+      checks: read
+      statuses: read
+    # workflow_run 接受 PR 与分支 push 的 CI 完成，排除已取消、Autopilot 自身与默认分支镜像推送，避免漏触发和链式循环。
+    if: (github.event_name != 'issue_comment' || !github.event.issue.pull_request) && (github.event_name != 'workflow_run' || (github.event.workflow_run.status == 'completed' && github.event.workflow_run.conclusion != 'cancelled' && github.event.workflow_run.name != 'BMAD Intake' && (github.event.workflow_run.event == 'pull_request' || (github.event.workflow_run.event == 'push' && github.event.workflow_run.head_branch && github.event.workflow_run.head_branch != github.event.repository.default_branch))))
+    # plan job 只串行短暂的计划阶段；consume 不占用该组，而按 matrix.issue 独立串行，避免长运行阻塞 PR/schedule 或同 issue 新旧恢复并发。
+    concurrency:
+      group: bmad-gh-autopilot-plan-${{ github.repository }}
+      cancel-in-progress: false
+    # Auto-merge closes the linked issue (closing issue after merge) through the plan token and mirrors done in the same run.
+    outputs:
+      mode: ${{ steps.plan.outputs.mode }}
+      max_parallel: ${{ steps.plan.outputs.max_parallel }}
+      has_issues: ${{ steps.plan.outputs.has_issues }}
+      matrix: ${{ steps.plan.outputs.matrix }}
+      feedback_collect: ${{ steps.plan.outputs.feedback_collect }}
+      triage_collect: ${{ steps.plan.outputs.triage_collect }}
+      issue_repo: ${{ steps.plan.outputs.issue_repo }}
+      code_repo: ${{ steps.plan.outputs.code_repo }}
+      same_repo: ${{ steps.plan.outputs.same_repo }}
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          ref: main
+          fetch-depth: 0
+          # 可选仓库 secret：配置时 checkout 通过 SSH Deploy Key 认证；未配置时保持默认 GITHUB_TOKEN/HTTPS。
+          ssh-key: ${{ secrets.TICKET_SYNC_DEPLOY_KEY }}
+
+      - name: Select intake policy
+        id: policy
+        run: |
+          POLICY_PATH="_bmad/custom/gh-intake.toml"
+          if [ ! -f "$POLICY_PATH" ] && [ -f "_bmad/custom/gh-autopilot.toml" ]; then
+            POLICY_PATH="_bmad/custom/gh-autopilot.toml"
+          fi
+          if [ ! -f "$POLICY_PATH" ]; then
+            echo "::error::Intake policy not found: _bmad/custom/gh-intake.toml and legacy _bmad/custom/gh-autopilot.toml are both missing" >&2
+            exit 1
+          fi
+          echo "path=$POLICY_PATH" >> "$GITHUB_OUTPUT"
+          echo "Selected intake policy: $POLICY_PATH"
+
+      - name: Select ticket mirror push authentication
+        run: |
+          ORIGIN_URL=$(git remote get-url origin)
+          case "$ORIGIN_URL" in
+            git@*|ssh://*) echo "Ticket tree push authentication: SSH deploy key." ;;
+            https://*) echo "Ticket tree push authentication: GITHUB_TOKEN/HTTPS." ;;
+            *) echo "::error::Unsupported origin URL for ticket mirror push: $ORIGIN_URL" >&2; exit 1 ;;
+          esac
+
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
+        with:
+          node-version: lts/*
+
+      - uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2 # v10.3.3
+
+      - name: Plan, sync, commands, leases, and selection
+        id: plan
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TICKET_ISSUE_TOKEN: ${{ secrets.TICKET_ISSUE_TOKEN }}
+          EVENT_TYPE: ${{ github.event_name }}
+          POLICY_PATH: ${{ steps.policy.outputs.path }}
+        run: |
+          REPORT="$RUNNER_TEMP/bmad-gh-autopilot-plan.json"
+          node .github/scripts/bmad-gh-autopilot.mjs plan \
+            --policy "$POLICY_PATH" \
+            --event-type "$EVENT_TYPE" \
+            --event-path "$GITHUB_EVENT_PATH" \
+            --now "$(date -u +%Y-%m-%dT%H:%M:%SZ)" \
+            --report "$REPORT" > /dev/null
+          cat "$REPORT"
+          MODE=$(jq -r '.mode // "observe"' "$REPORT")
+          MAX_PARALLEL=$(jq -r '.max_parallel // 1' "$REPORT")
+          if [ "$MODE" != "observe" ] && [ "$(jq '.selected | length' "$REPORT")" -gt 0 ]; then
+            HAS_ISSUES=true
+          else
+            HAS_ISSUES=false
+          fi
+          MATRIX=$(jq -c '{include: [.selected[] | {issue, run_id, attempt, model_profile}]}' "$REPORT")
+          ISSUE_REPO=$(jq -r '.issue_repo // empty' "$REPORT")
+          CODE_REPO=$(jq -r '.code_repo // empty' "$REPORT")
+          SAME_REPO=$(jq -r 'if .same_repo == true then "true" elif .same_repo == false then "false" else "" end' "$REPORT")
+          FEEDBACK_ANALYSIS=$(jq -r '.external_feedback.analysis.configured // false' "$REPORT")
+          FEEDBACK_CANDIDATES=$(jq '.external_feedback.analysis_candidates // [] | length' "$REPORT")
+          if [ "$FEEDBACK_ANALYSIS" = "true" ] && [ "$FEEDBACK_CANDIDATES" -gt 0 ]; then
+            FEEDBACK_COLLECT=true
+          else
+            FEEDBACK_COLLECT=false
+          fi
+          TRIAGE_CONFIGURED=$(jq -r '.intake_triage.analysis_configured // false' "$REPORT")
+          TRIAGE_CANDIDATES=$(jq '.intake_triage.analysis_candidates // [] | length' "$REPORT")
+          if [ "$TRIAGE_CONFIGURED" = "true" ] && [ "$TRIAGE_CANDIDATES" -gt 0 ]; then
+            TRIAGE_COLLECT=true
+          else
+            TRIAGE_COLLECT=false
+          fi
+          {
+            echo "mode=$MODE"
+            echo "max_parallel=$MAX_PARALLEL"
+            echo "has_issues=$HAS_ISSUES"
+            echo "matrix=$MATRIX"
+            echo "feedback_collect=$FEEDBACK_COLLECT"
+            echo "triage_collect=$TRIAGE_COLLECT"
+            echo "issue_repo=$ISSUE_REPO"
+            echo "code_repo=$CODE_REPO"
+            echo "same_repo=$SAME_REPO"
+          } >> "$GITHUB_OUTPUT"
+          node .github/scripts/bmad-gh-autopilot.mjs summary --report "$REPORT" >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Commit mirrored ticket files
+        run: |
+          REPORT="$RUNNER_TEMP/bmad-gh-autopilot-plan.json"
+          FILES="$RUNNER_TEMP/bmad-gh-autopilot-plan.files"
+          jq -r '.sync.changed_files[]?' "$REPORT" > "$FILES"
+          if [ ! -s "$FILES" ]; then
+            echo "No ticket file changed."
+            exit 0
+          fi
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git --literal-pathspecs add --pathspec-from-file="$FILES"
+          if git diff --cached --quiet; then
+            echo "No file changes detected (already mirrored)."
+            exit 0
+          fi
+          git commit -m "chore(autopilot): mirror GitHub ticket state"
+          git pull --rebase --autostash
+          git push
+
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        if: always()
+        with:
+          name: autopilot-plan-${{ github.run_id }}
+          path: ${{ runner.temp }}/bmad-gh-autopilot-plan.json
+          retention-days: 14
+
+      - name: Report plan failure
+        if: failure() && (github.event.issue.number || github.event.client_payload.issue)
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TICKET_ISSUE_TOKEN: ${{ secrets.TICKET_ISSUE_TOKEN }}
+          ISSUE_NUMBER: ${{ github.event.issue.number || github.event.client_payload.issue }}
+          EVENT_TYPE: ${{ github.event_name }}
+          DISPATCH_EVENT_REPO: ${{ github.event.client_payload.event_repo || '' }}
+          POLICY_PATH: ${{ steps.policy.outputs.path }}
+        run: |
+          MODE=""
+          if [ -n "$POLICY_PATH" ]; then
+            MODE=$(node .github/scripts/bmad-gh-autopilot.mjs --check --policy "$POLICY_PATH" 2>/dev/null | jq -r '.mode // empty' || true)
+          fi
+          if [ "$MODE" = "observe" ] || [ -z "$MODE" ]; then
+            echo "Plan failed in observe or invalid policy mode; no issue mutation."
+            exit 0
+          fi
+          REPORT="$RUNNER_TEMP/bmad-gh-autopilot-plan.json"
+          if [ -f "$REPORT" ] && jq -e '.command == "plan" and .policy_hash' "$REPORT" >/dev/null 2>&1; then
+            echo "Structured plan report exists; skip fallback issue comment to avoid duplicate updates."
+            exit 0
+          fi
+          ISSUE_REPO=$(node -e 'const fs=require("fs");const p="_bmad/custom/ticketing-store-config.toml";if(!fs.existsSync(p))process.exit(0);for(const line of fs.readFileSync(p,"utf8").split(/\r?\n/)){const m=line.match(/^\s*repo\s*=\s*"([^"]*)"/);if(m){process.stdout.write(m[1]);break;}}' 2>/dev/null || true)
+          SERVER_HOST=$(node -e 'try{const h=new URL(process.env.GITHUB_SERVER_URL||"").hostname;process.stdout.write(h==="github.com"?"":h)}catch{}' 2>/dev/null || true)
+          if [ -n "$ISSUE_REPO" ] && [ "$(printf '%s' "$ISSUE_REPO" | awk -F/ '{print NF}')" -eq 2 ] && [ -n "$SERVER_HOST" ]; then
+            ISSUE_REPO="$SERVER_HOST/$ISSUE_REPO"
+          fi
+          if [ -z "$ISSUE_REPO" ] || [ "$ISSUE_REPO" = "$GITHUB_REPOSITORY" ] || [ "$ISSUE_REPO" = "github.com/$GITHUB_REPOSITORY" ] || { [ -n "$SERVER_HOST" ] && [ "$ISSUE_REPO" = "$SERVER_HOST/$GITHUB_REPOSITORY" ]; }; then
+            SAME_REPO=true
+          else
+            SAME_REPO=false
+          fi
+          normalize_repo() {
+            printf '%s' "${1#github.com/}"
+          }
+          issue_gh() {
+            if [ "$SAME_REPO" = "true" ]; then
+              if [ -n "$SERVER_HOST" ] && [ "$SERVER_HOST" != "github.com" ] && [[ "$SERVER_HOST" != *.ghe.com ]] && [ -n "$GH_TOKEN" ]; then
+                GH_ENTERPRISE_TOKEN="$GH_TOKEN" GH_HOST="$SERVER_HOST" GH_TOKEN="" GITHUB_TOKEN="" TICKET_ISSUE_TOKEN="" gh "$@"
+              else
+                gh "$@"
+              fi
+              return
+            fi
+            if [ "$EVENT_TYPE" = "repository_dispatch" ]; then
+              if [ -z "$DISPATCH_EVENT_REPO" ] || [ "$(normalize_repo "$DISPATCH_EVENT_REPO")" != "$(normalize_repo "$ISSUE_REPO")" ]; then
+                echo "Event repository does not match the configured issue repository; skipping fallback issue mutation." >&2
+                return 1
+              fi
+            elif [ "$EVENT_TYPE" != "workflow_dispatch" ] && [ "$EVENT_TYPE" != "schedule" ]; then
+              echo "External issue event did not originate from the configured issue repository; skipping fallback issue mutation." >&2
+              return 1
+            fi
+            if [ -z "$TICKET_ISSUE_TOKEN" ]; then
+              echo "TICKET_ISSUE_TOKEN missing; skipping fallback issue mutation." >&2
+              return 1
+            fi
+            HOST=$(printf '%s' "$ISSUE_REPO" | awk -F/ 'NF==3{print $1}')
+            if [ -n "$HOST" ] && [ "$HOST" != "github.com" ] && [[ "$HOST" != *.ghe.com ]]; then
+              GH_ENTERPRISE_TOKEN="$TICKET_ISSUE_TOKEN" GH_HOST="$HOST" GH_TOKEN="" GITHUB_TOKEN="" TICKET_ISSUE_TOKEN="" gh "$@" -R "$ISSUE_REPO"
+            else
+              GH_TOKEN="$TICKET_ISSUE_TOKEN" GITHUB_TOKEN="" TICKET_ISSUE_TOKEN="" gh "$@" -R "$ISSUE_REPO"
+            fi
+          }
+          PLAN_MARKER='<!-- bmad-gh-intake:audit {"kind":"workflow-plan-failure","issue":'"$ISSUE_NUMBER"'} -->'
+          if issue_gh issue view "$ISSUE_NUMBER" --json comments --jq '.comments[].body' 2>/dev/null | grep -Fq "$PLAN_MARKER"; then
+            echo "Plan failure was already reported; skip duplicate comment."
+          else
+            issue_gh issue comment "$ISSUE_NUMBER" --body "$PLAN_MARKER
+          BMAD Intake 这次计划与同步没有完成，可能在工作流启动或同步阶段失败。已记录需要人工检查的评论审计事件（不写入任何内部状态标签）。请查看本次工作流日志和 artifact；确认问题并处理后可评论 /bmad retry 重新排队。" || true
+          fi
+
+  consume:
+    needs: plan
+    if: needs.plan.outputs.has_issues == 'true' && needs.plan.outputs.mode != 'observe'
+    permissions:
+      contents: write
+      issues: write
+      pull-requests: write
+      checks: read
+      statuses: read
+    runs-on: ubuntu-latest
+    concurrency:
+      group: bmad-gh-autopilot-consume-${{ github.repository }}-${{ matrix.issue }}
+      cancel-in-progress: false
+    strategy:
+      fail-fast: false
+      # plan 已按 consume.max_parallel 限制 matrix 条目数；使用静态平台上限，
+      # 避免在 strategy.max-parallel 中依赖动态表达式求值。
+      max-parallel: 256
+      matrix: ${{ fromJSON(needs.plan.outputs.matrix) }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          ref: main
+          fetch-depth: 0
+          persist-credentials: false
+
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
+        with:
+          node-version: lts/*
+
+      - uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2 # v10.3.3
+
+      - name: Install Codex CLI, BMAD v7, and bmad-gh
+        env:
+          CODEX_HOME: ${{ runner.temp }}/codex-home
+        run: |
+          npm install --global @openai/codex@0.180.0
+          mkdir -p "$CODEX_HOME/skills" "$RUNNER_TEMP/bmad-project"
+          npx --yes bmad-method@7.2.1 install -d "$RUNNER_TEMP/bmad-project" \
+            -m core-tools,method -t codex -y --no-telemetry
+          cp -R "$RUNNER_TEMP/bmad-project/.agents/skills/." "$CODEX_HOME/skills/"
+          # 固定安装 TEA 4.10.3，保证 consume 在 runner 上可执行固定测试门禁；仓库未配置 modules.tea 时引擎仍 fail-closed。
+          codex plugin marketplace add bmad-code-org/bmad-plugins \
+            --ref 5017d550e88fd046e4401d56c9d8aaa18967eec3 # TEA 4.10.3
+          codex plugin add bmad-tea@bmad --json
+          codex plugin marketplace add wqwz111/bmad-gh \
+            --ref a0e9579778a1f5f4a7d0abe9f07f6e523ec0e91b # v0.1.0
+          codex plugin add bmad-gh@bmad-gh --json
+
+      - name: Install repository dependencies
+        id: dependencies
+        run: |
+          ensure_corepack() {
+            if command -v corepack >/dev/null 2>&1; then
+              return 0
+            fi
+            echo "Corepack not found; installing pinned corepack@0.37.0."
+            npm install --global corepack@0.37.0
+          }
+          yarn_package_manager_version() {
+            node -e 'const fs=require("node:fs");try{const p=JSON.parse(fs.readFileSync("package.json","utf8")).packageManager||"";const m=/^yarn@([^+\s]+)/.exec(p);if(m)process.stdout.write(m[1])}catch{}'
+          }
+          yarn_berry_install() {
+            local yarn_path yarn_pm_version
+            yarn_path=$(node -e 'const fs=require("node:fs");try{const m=/^\s*yarnPath:\s*(?:\x22([^\x22\s#]+)\x22|\x27([^\x27\s#]+)\x27|([^\s#]+))/m.exec(fs.readFileSync(".yarnrc.yml","utf8"));if(m)process.stdout.write(m[1]||m[2]||m[3]||"")}catch{}')
+            if [ -n "$yarn_path" ] && [ -f "$yarn_path" ]; then
+              echo "Installing Yarn dependencies with repository yarnPath."
+              node "$yarn_path" install --immutable
+              return 0
+            fi
+            yarn_pm_version=$(yarn_package_manager_version)
+            case "$yarn_pm_version" in
+              ''|1.*)
+                echo "::error::Yarn Berry (.yarnrc.yml) requires packageManager yarn@2+ in package.json or an existing yarnPath; refusing to run Yarn Classic with --immutable." >&2
+                return 1
+                ;;
+              *)
+                ensure_corepack
+                echo "Installing Yarn dependencies with pinned Yarn $yarn_pm_version via Corepack."
+                corepack yarn install --immutable
+                ;;
+            esac
+          }
+          if [ -f package-lock.json ]; then
+            echo "Installing npm dependencies from package-lock.json."
+            npm ci --no-audit --no-fund
+          elif [ -f pnpm-lock.yaml ]; then
+            ensure_corepack
+            echo "Installing pnpm dependencies from pnpm-lock.yaml via Corepack."
+            corepack pnpm install --frozen-lockfile
+          elif [ -f yarn.lock ]; then
+            yarn_pm_version=$(yarn_package_manager_version)
+            case "$yarn_pm_version" in
+              ''|1.*)
+                yarn_pm_berry=0
+                ;;
+              *)
+                yarn_pm_berry=1
+                ;;
+            esac
+            if [ -f .yarnrc.yml ] || [ "$yarn_pm_berry" = "1" ]; then
+              yarn_berry_install
+            else
+              yarn_version=$(yarn --version 2>/dev/null || true)
+              case "$yarn_version" in
+                1.*)
+                  echo "Installing Yarn Classic dependencies from yarn.lock."
+                  yarn install --frozen-lockfile
+                  ;;
+                *)
+                  echo "Installing Yarn Classic dependencies from yarn.lock with pinned Yarn 1.22.22."
+                  npm exec --yes --package=yarn@1.22.22 -- yarn install --frozen-lockfile
+                  ;;
+              esac
+            fi
+          else
+            echo "No supported lockfile found (package-lock.json, pnpm-lock.yaml, yarn.lock); skipping project dependency installation."
+          fi
+
+      - name: Recover dependency installation failure
+        if: failure() && steps.dependencies.outcome == 'failure'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TICKET_ISSUE_TOKEN: ${{ secrets.TICKET_ISSUE_TOKEN }}
+        run: |
+          REPORT="$RUNNER_TEMP/bmad-gh-autopilot-consume-${{ matrix.issue }}.json"
+          node .github/scripts/bmad-gh-autopilot.mjs consume \
+            --issue "${{ matrix.issue }}" \
+            --run-id "${{ matrix.run_id }}" \
+            --attempt "${{ matrix.attempt }}" \
+            --model-profile "${{ matrix.model_profile }}" \
+            --preflight-failure dependency_install_failed \
+            --now "$(date -u +%Y-%m-%dT%H:%M:%SZ)" \
+            --report "$REPORT" > /dev/null || true
+
+      - name: Configure Git identity for BMAD commits
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+
+      - name: Consume selected issue
+        env:
+          CODEX_HOME: ${{ runner.temp }}/codex-home
+          GH_TOKEN: ${{ github.token }}
+          TICKET_ISSUE_TOKEN: ${{ secrets.TICKET_ISSUE_TOKEN }}
+          AUTOPILOT_GITHUB_TOKEN: ${{ secrets.AUTOPILOT_GITHUB_TOKEN }}
+          OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
+          DEEPSEEK_API_KEY: ${{ secrets.DEEPSEEK_API_KEY }}
+          AUTOPILOT_API_KEY: ${{ secrets.AUTOPILOT_API_KEY }}
+        run: |
+          REPORT="$RUNNER_TEMP/bmad-gh-autopilot-consume-${{ matrix.issue }}.json"
+          node .github/scripts/bmad-gh-autopilot.mjs consume \
+            --issue "${{ matrix.issue }}" \
+            --run-id "${{ matrix.run_id }}" \
+            --attempt "${{ matrix.attempt }}" \
+            --model-profile "${{ matrix.model_profile }}" \
+            --now "$(date -u +%Y-%m-%dT%H:%M:%SZ)" \
+            --report "$REPORT" > /dev/null
+          cat "$REPORT"
+
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        if: always()
+        with:
+          name: autopilot-consume-${{ matrix.issue }}-${{ github.run_id }}
+          path: ${{ runner.temp }}/bmad-gh-autopilot-consume-${{ matrix.issue }}.json
+          retention-days: 14
+
+      - name: Write consume job summary
+        if: always()
+        run: |
+          REPORT="$RUNNER_TEMP/bmad-gh-autopilot-consume-${{ matrix.issue }}.json"
+          if [ -f "$REPORT" ]; then
+            node .github/scripts/bmad-gh-autopilot.mjs summary --report "$REPORT" >> "$GITHUB_STEP_SUMMARY"
+          else
+            echo "BMAD Intake consume produced no report for issue #${{ matrix.issue }}." >> "$GITHUB_STEP_SUMMARY"
+          fi
+
+      - name: Report consume failure
+        if: failure()
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TICKET_ISSUE_TOKEN: ${{ secrets.TICKET_ISSUE_TOKEN }}
+          ISSUE_NUMBER: ${{ matrix.issue }}
+          ISSUE_REPO: ${{ needs.plan.outputs.issue_repo }}
+          SAME_REPO: ${{ needs.plan.outputs.same_repo }}
+        run: |
+          REPORT="$RUNNER_TEMP/bmad-gh-autopilot-consume-${{ matrix.issue }}.json"
+          ISSUE_REPO="${ISSUE_REPO:-}"
+          SAME_REPO="${SAME_REPO:-}"
+          SERVER_HOST=$(node -e 'try{const h=new URL(process.env.GITHUB_SERVER_URL||"").hostname;process.stdout.write(h==="github.com"?"":h)}catch{}' 2>/dev/null || true)
+          issue_gh() {
+            if [ "$SAME_REPO" = "true" ] || { [ -z "$SAME_REPO" ] && [ -z "$ISSUE_REPO" ]; }; then
+              if [ -n "$SERVER_HOST" ] && [ "$SERVER_HOST" != "github.com" ] && [[ "$SERVER_HOST" != *.ghe.com ]] && [ -n "$GH_TOKEN" ]; then
+                GH_ENTERPRISE_TOKEN="$GH_TOKEN" GH_HOST="$SERVER_HOST" GH_TOKEN="" GITHUB_TOKEN="" TICKET_ISSUE_TOKEN="" gh "$@"
+              else
+                gh "$@"
+              fi
+              return
+            fi
+            if [ -z "$TICKET_ISSUE_TOKEN" ]; then
+              echo "TICKET_ISSUE_TOKEN missing; skipping fallback issue mutation." >&2
+              return 1
+            fi
+            HOST=$(printf '%s' "$ISSUE_REPO" | awk -F/ 'NF==3{print $1}')
+            if [ -n "$HOST" ] && [ "$HOST" != "github.com" ] && [[ "$HOST" != *.ghe.com ]]; then
+              GH_ENTERPRISE_TOKEN="$TICKET_ISSUE_TOKEN" GH_HOST="$HOST" GH_TOKEN="" GITHUB_TOKEN="" TICKET_ISSUE_TOKEN="" gh "$@" -R "$ISSUE_REPO"
+            else
+              GH_TOKEN="$TICKET_ISSUE_TOKEN" GITHUB_TOKEN="" TICKET_ISSUE_TOKEN="" gh "$@" -R "$ISSUE_REPO"
+            fi
+          }
+          if [ -f "$REPORT" ] && jq -e 'type == "object" and .command == "consume"' "$REPORT" >/dev/null 2>&1; then
+            STATUS=$(jq -r '.status // empty' "$REPORT")
+            WILL_RETRY=$(jq -r '.will_retry // false' "$REPORT")
+            RECOVERY_SKIPPED=$(jq -r '.recovery_skipped // empty' "$REPORT")
+            BLOCKED_REASON=$(jq -r '.blocked_reason // empty' "$REPORT")
+            if [ "$STATUS" = "succeeded" ] || [ "$STATUS" = "planned" ]; then
+              exit 0
+            fi
+            if [ -n "$RECOVERY_SKIPPED" ]; then
+              echo "Recovery was skipped ($RECOVERY_SKIPPED); no issue mutation."
+              exit 0
+            fi
+            if [ "$STATUS" = "blocked" ]; then
+              echo "Consume blocked (${BLOCKED_REASON:-unspecified}); no issue mutation."
+              exit 0
+            fi
+            if [ "$STATUS" = "failed" ] && [ "$WILL_RETRY" = "true" ]; then
+              echo "Retryable failure; engine already scheduled backoff and release."
+              exit 0
+            fi
+            if [ "$STATUS" = "failed" ]; then
+              exit 0
+            fi
+          fi
+          CONSUME_MARKER='<!-- bmad-gh-intake:audit {"kind":"workflow-consume-failure","issue":'"$ISSUE_NUMBER"'} -->'
+          if issue_gh issue view "$ISSUE_NUMBER" --json comments --jq '.comments[].body' 2>/dev/null | grep -Fq "$CONSUME_MARKER"; then
+            echo "Consume failure was already reported; skip duplicate comment."
+          else
+            issue_gh issue comment "$ISSUE_NUMBER" --body "$CONSUME_MARKER
+          BMAD Intake 这次自动处理没有拿到可用的运行报告，可能在工作流启动或进程中断时停止。已记录需要人工检查的评论审计事件（不写入任何内部状态标签）。请查看本次工作流日志和 artifact；确认没有遗留改动或租约后可评论 /bmad retry 重新排队。" || true
+          fi
+
+  triage-collect:
+    needs: plan
+    if: needs.plan.outputs.triage_collect == 'true'
+    permissions:
+      contents: read
+      issues: read
+    runs-on: ubuntu-latest
+    outputs:
+      has_requests: ${{ steps.collect.outputs.has_requests }}
+      matrix: ${{ steps.collect.outputs.matrix }}
+      deepseek_fallback: ${{ steps.collect.outputs.deepseek_fallback }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          ref: main
+          persist-credentials: false
+      - name: Select intake policy
+        id: policy
+        run: |
+          POLICY_PATH="_bmad/custom/gh-intake.toml"
+          if [ ! -f "$POLICY_PATH" ] && [ -f "_bmad/custom/gh-autopilot.toml" ]; then
+            POLICY_PATH="_bmad/custom/gh-autopilot.toml"
+          fi
+          if [ ! -f "$POLICY_PATH" ]; then
+            echo "::error::Intake policy not found: _bmad/custom/gh-intake.toml and legacy _bmad/custom/gh-autopilot.toml are both missing" >&2
+            exit 1
+          fi
+          echo "path=$POLICY_PATH" >> "$GITHUB_OUTPUT"
+          echo "Selected intake policy: $POLICY_PATH"
+
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
+        with:
+          node-version: lts/*
+      - uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2 # v10.3.3
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: autopilot-plan-${{ github.run_id }}
+          path: ${{ runner.temp }}/autopilot-plan
+      - name: Collect sanitized triage input
+        id: collect
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TICKET_ISSUE_TOKEN: ${{ secrets.TICKET_ISSUE_TOKEN }}
+          POLICY_PATH: ${{ steps.policy.outputs.path }}
+        run: |
+          INPUT_DIR="$RUNNER_TEMP/triage-analysis-input"
+          node .github/scripts/triage-pipeline.mjs collect \
+            --policy "$POLICY_PATH" \
+            --plan-report "$RUNNER_TEMP/autopilot-plan/bmad-gh-autopilot-plan.json" \
+            --output-dir "$INPUT_DIR" \
+            --now "$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+          mkdir -p "$INPUT_DIR/runner"
+          cp .github/scripts/feedback-analysis.mjs \
+            .github/scripts/feedback-proposal.mjs \
+            .github/scripts/feedback-core.mjs \
+            "$INPUT_DIR/runner/"
+          REQUESTS=$(jq '.requests | length' "$INPUT_DIR/manifest.json")
+          MATRIX=$(jq -c '{include: [.requests[] | {issue}]}' "$INPUT_DIR/manifest.json")
+          DEEPSEEK_FALLBACK=$(jq -r '.deepseek_api_key_fallback // false' "$INPUT_DIR/manifest.json")
+          if [ "$REQUESTS" -gt 0 ]; then HAS_REQUESTS=true; else HAS_REQUESTS=false; fi
+          {
+            echo "has_requests=$HAS_REQUESTS"
+            echo "matrix=$MATRIX"
+            echo "deepseek_fallback=$DEEPSEEK_FALLBACK"
+          } >> "$GITHUB_OUTPUT"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        if: always()
+        with:
+          name: autopilot-triage-input-${{ github.run_id }}
+          path: ${{ runner.temp }}/triage-analysis-input
+          retention-days: 14
+
+  triage-analyze:
+    needs: [plan, triage-collect]
+    if: needs.triage-collect.outputs.has_requests == 'true'
+    permissions: {}
+    runs-on: ubuntu-latest
+    concurrency:
+      group: bmad-gh-triage-analyze-${{ github.repository }}-${{ matrix.issue }}
+      cancel-in-progress: false
+    strategy:
+      fail-fast: false
+      max-parallel: 256
+      matrix: ${{ fromJSON(needs.triage-collect.outputs.matrix) }}
+    steps:
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
+        with:
+          node-version: lts/*
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: autopilot-triage-input-${{ github.run_id }}
+          path: ${{ runner.temp }}/triage-input
+      - name: Analyze triage input in isolation
+        env:
+          # 独立 secret 优先；仅当所选 triage profile 为官方 DeepSeek 端点时才在本 job 内回退已有密钥。
+          TRIAGE_API_KEY: ${{ secrets.TRIAGE_API_KEY || (needs.triage-collect.outputs.deepseek_fallback == 'true' && secrets.DEEPSEEK_API_KEY) || '' }}
+        run: |
+          env -i \
+            PATH="$PATH" \
+            HOME="$HOME" \
+            TMPDIR="$RUNNER_TEMP" \
+            TRIAGE_API_KEY="$TRIAGE_API_KEY" \
+            node "$RUNNER_TEMP/triage-input/runner/feedback-analysis.mjs" analyze \
+            --input "$RUNNER_TEMP/triage-input/issues/${{ matrix.issue }}.json" \
+            --output "$RUNNER_TEMP/triage-proposal-${{ matrix.issue }}.json" \
+            --now "$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        if: always()
+        with:
+          name: autopilot-triage-proposal-${{ matrix.issue }}-${{ github.run_id }}
+          path: ${{ runner.temp }}/triage-proposal-${{ matrix.issue }}.json
+          retention-days: 14
+
+  triage-writeback:
+    needs: [plan, triage-collect, triage-analyze]
+    if: needs.triage-collect.outputs.has_requests == 'true'
+    permissions:
+      contents: read
+      issues: write
+    runs-on: ubuntu-latest
+    concurrency:
+      group: bmad-gh-triage-writeback-${{ github.repository }}-${{ matrix.issue }}
+      cancel-in-progress: false
+    strategy:
+      fail-fast: false
+      max-parallel: 256
+      matrix: ${{ fromJSON(needs.triage-collect.outputs.matrix) }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          ref: main
+          persist-credentials: false
+      - name: Select intake policy
+        id: policy
+        run: |
+          POLICY_PATH="_bmad/custom/gh-intake.toml"
+          if [ ! -f "$POLICY_PATH" ] && [ -f "_bmad/custom/gh-autopilot.toml" ]; then
+            POLICY_PATH="_bmad/custom/gh-autopilot.toml"
+          fi
+          if [ ! -f "$POLICY_PATH" ]; then
+            echo "::error::Intake policy not found: _bmad/custom/gh-intake.toml and legacy _bmad/custom/gh-autopilot.toml are both missing" >&2
+            exit 1
+          fi
+          echo "path=$POLICY_PATH" >> "$GITHUB_OUTPUT"
+          echo "Selected intake policy: $POLICY_PATH"
+
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
+        with:
+          node-version: lts/*
+      - uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2 # v10.3.3
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: autopilot-triage-proposal-${{ matrix.issue }}-${{ github.run_id }}
+          path: ${{ runner.temp }}/triage-proposal
+      - name: Write back validated triage proposal
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TICKET_ISSUE_TOKEN: ${{ secrets.TICKET_ISSUE_TOKEN }}
+          POLICY_PATH: ${{ steps.policy.outputs.path }}
+        run: |
+          node .github/scripts/triage-pipeline.mjs writeback \
+            --policy "$POLICY_PATH" \
+            --proposal "$RUNNER_TEMP/triage-proposal/triage-proposal-${{ matrix.issue }}.json" \
+            --output "$RUNNER_TEMP/triage-writeback-${{ matrix.issue }}.json" \
+            --now "$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        if: always()
+        with:
+          name: autopilot-triage-writeback-${{ matrix.issue }}-${{ github.run_id }}
+          path: ${{ runner.temp }}/triage-writeback-${{ matrix.issue }}.json
+          retention-days: 14
+
+  feedback-collect:
+    needs: plan
+    if: needs.plan.outputs.feedback_collect == 'true'
+    permissions:
+      contents: read
+      issues: read
+    runs-on: ubuntu-latest
+    outputs:
+      has_requests: ${{ steps.collect.outputs.has_requests }}
+      matrix: ${{ steps.collect.outputs.matrix }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          ref: main
+          persist-credentials: false
+
+      - name: Select intake policy
+        id: policy
+        run: |
+          POLICY_PATH="_bmad/custom/gh-intake.toml"
+          if [ ! -f "$POLICY_PATH" ] && [ -f "_bmad/custom/gh-autopilot.toml" ]; then
+            POLICY_PATH="_bmad/custom/gh-autopilot.toml"
+          fi
+          if [ ! -f "$POLICY_PATH" ]; then
+            echo "::error::Intake policy not found: _bmad/custom/gh-intake.toml and legacy _bmad/custom/gh-autopilot.toml are both missing" >&2
+            exit 1
+          fi
+          echo "path=$POLICY_PATH" >> "$GITHUB_OUTPUT"
+          echo "Selected intake policy: $POLICY_PATH"
+
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
+        with:
+          node-version: lts/*
+
+      - uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2 # v10.3.3
+
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: autopilot-plan-${{ github.run_id }}
+          path: ${{ runner.temp }}/autopilot-plan
+
+      - name: Collect untrusted feedback input
+        id: collect
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TICKET_ISSUE_TOKEN: ${{ secrets.TICKET_ISSUE_TOKEN }}
+          POLICY_PATH: ${{ steps.policy.outputs.path }}
+        run: |
+          INPUT_DIR="$RUNNER_TEMP/feedback-analysis-input"
+          node .github/scripts/feedback-pipeline.mjs collect \
+            --policy "$POLICY_PATH" \
+            --plan-report "$RUNNER_TEMP/autopilot-plan/bmad-gh-autopilot-plan.json" \
+            --output-dir "$INPUT_DIR" \
+            --now "$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+          mkdir -p "$INPUT_DIR/runner"
+          cp .github/scripts/feedback-analysis.mjs \
+            .github/scripts/feedback-proposal.mjs \
+            .github/scripts/feedback-core.mjs \
+            "$INPUT_DIR/runner/"
+          REQUESTS=$(jq '.requests | length' "$INPUT_DIR/manifest.json")
+          MATRIX=$(jq -c '{include: [.requests[] | {issue}]}' "$INPUT_DIR/manifest.json")
+          if [ "$REQUESTS" -gt 0 ]; then HAS_REQUESTS=true; else HAS_REQUESTS=false; fi
+          {
+            echo "has_requests=$HAS_REQUESTS"
+            echo "matrix=$MATRIX"
+          } >> "$GITHUB_OUTPUT"
+
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        if: always()
+        with:
+          name: intake-feedback-input-${{ github.run_id }}
+          path: ${{ runner.temp }}/feedback-analysis-input
+          retention-days: 14
+
+  feedback-analyze:
+    needs: [plan, feedback-collect]
+    if: needs.feedback-collect.outputs.has_requests == 'true'
+    permissions: {}
+    runs-on: ubuntu-latest
+    concurrency:
+      group: bmad-gh-feedback-analyze-${{ github.repository }}-${{ matrix.issue }}
+      cancel-in-progress: false
+    strategy:
+      fail-fast: false
+      max-parallel: 256
+      matrix: ${{ fromJSON(needs.feedback-collect.outputs.matrix) }}
+    steps:
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
+        with:
+          node-version: lts/*
+
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: intake-feedback-input-${{ github.run_id }}
+          path: ${{ runner.temp }}/feedback-input
+
+      - name: Analyze untrusted feedback in isolation
+        env:
+          EXTERNAL_FEEDBACK_API_KEY: ${{ secrets.EXTERNAL_FEEDBACK_API_KEY }}
+        run: |
+          env -i \
+            PATH="$PATH" \
+            HOME="$HOME" \
+            TMPDIR="$RUNNER_TEMP" \
+            EXTERNAL_FEEDBACK_API_KEY="$EXTERNAL_FEEDBACK_API_KEY" \
+            node "$RUNNER_TEMP/feedback-input/runner/feedback-analysis.mjs" analyze \
+            --input "$RUNNER_TEMP/feedback-input/issues/${{ matrix.issue }}.json" \
+            --output "$RUNNER_TEMP/feedback-proposal-${{ matrix.issue }}.json" \
+            --now "$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        if: always()
+        with:
+          name: intake-feedback-proposal-${{ matrix.issue }}-${{ github.run_id }}
+          path: ${{ runner.temp }}/feedback-proposal-${{ matrix.issue }}.json
+          retention-days: 14
+
+  feedback-writeback:
+    needs: [plan, feedback-collect, feedback-analyze]
+    if: needs.feedback-collect.outputs.has_requests == 'true'
+    permissions:
+      contents: read
+      issues: write
+    runs-on: ubuntu-latest
+    concurrency:
+      group: bmad-gh-feedback-writeback-${{ github.repository }}-${{ matrix.issue }}
+      cancel-in-progress: false
+    strategy:
+      fail-fast: false
+      max-parallel: 256
+      matrix: ${{ fromJSON(needs.feedback-collect.outputs.matrix) }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          ref: main
+          persist-credentials: false
+
+      - name: Select intake policy
+        id: policy
+        run: |
+          POLICY_PATH="_bmad/custom/gh-intake.toml"
+          if [ ! -f "$POLICY_PATH" ] && [ -f "_bmad/custom/gh-autopilot.toml" ]; then
+            POLICY_PATH="_bmad/custom/gh-autopilot.toml"
+          fi
+          if [ ! -f "$POLICY_PATH" ]; then
+            echo "::error::Intake policy not found: _bmad/custom/gh-intake.toml and legacy _bmad/custom/gh-autopilot.toml are both missing" >&2
+            exit 1
+          fi
+          echo "path=$POLICY_PATH" >> "$GITHUB_OUTPUT"
+          echo "Selected intake policy: $POLICY_PATH"
+
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
+        with:
+          node-version: lts/*
+
+      - uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2 # v10.3.3
+
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: intake-feedback-proposal-${{ matrix.issue }}-${{ github.run_id }}
+          path: ${{ runner.temp }}/feedback-proposal
+
+      - name: Write back validated proposal
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TICKET_ISSUE_TOKEN: ${{ secrets.TICKET_ISSUE_TOKEN }}
+          POLICY_PATH: ${{ steps.policy.outputs.path }}
+        run: |
+          node .github/scripts/feedback-pipeline.mjs writeback \
+            --policy "$POLICY_PATH" \
+            --proposal "$RUNNER_TEMP/feedback-proposal/feedback-proposal-${{ matrix.issue }}.json" \
+            --output "$RUNNER_TEMP/feedback-writeback-${{ matrix.issue }}.json" \
+            --now "$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        if: always()
+        with:
+          name: intake-feedback-writeback-${{ matrix.issue }}-${{ github.run_id }}
+          path: ${{ runner.temp }}/feedback-writeback-${{ matrix.issue }}.json
+          retention-days: 14

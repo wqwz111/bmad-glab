@@ -1,0 +1,14 @@
+# 可将需要的规则复制到 _bmad/custom/rules.toml 并调整 match。
+[[rules]]
+id = "simplified-chinese"
+match = ["bmad-agent-dev", "bmad-agent-po", "bmad-agent-architect", "bmad-tea"]
+surface = "agent"
+
+[rules.agent]
+persistent_facts = [
+  "BMAD 产物、issue、spec、result 与文档默认使用简体中文；代码、命令、标识符与路径保持原文。",
+  "所有正式工单必须先有 live GitLab Issue；不得从本地树静默补建重复 Issue。",
+  "GitLab issue 数据只写 issueProject，分支/MR/Pipeline 只写 codeProject。",
+  "TEA 4.10.3 门禁不可跳过；Autopilot 不接受 WAIVED。",
+]
+

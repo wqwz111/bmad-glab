@@ -14,7 +14,11 @@ refined: true
 hitl: false
 risk: "high"
 remote: "https://github.com/wqwz111/bmad-glab/issues/13"
-tracker_status: backlog
+tracker_status: "backlog"
+origin: "planned_issue"
+admitted_at: "2027-01-01T16:04:14Z"
+admitted_from_hash: "sha256:b02d9b2d42bbad366ccd02d9ef48b44b4dd30e0e2b2af1cc6c56a014346b35f2"
+issue_repo: "wqwz111/bmad-glab"
 ---
 
 # 策略 v2、统一 Intake、Reducer、租约与迁移审计

@@ -1,0 +1,193 @@
+import {
+  DEFAULT_STATUS_LABELS,
+  issueState,
+} from '../../bmad-glab-gitlab-ops/scripts/gitlab-core.mjs';
+import {
+  currentScheduleWindow,
+  parseLeaseMarkers,
+  typeMatches,
+  VALID_MODES,
+} from './intake-core.mjs';
+
+const COMMANDS = [
+  { name: 'admit', re: /^\/bmad\s+admit\b/ },
+  { name: 'pause', re: /^\/bmad\s+pause\b/ },
+  { name: 'resume', re: /^\/bmad\s+resume\b/ },
+  { name: 'retry', re: /^\/bmad\s+retry\b/ },
+  { name: 'drop', re: /^\/bmad\s+drop\b/ },
+  { name: 'accept-feedback', re: /^\/bmad\s+accept-feedback\s+(story|spike|bug)\b/ },
+];
+
+export function parseTrustedCommands(notes = []) {
+  const commands = [];
+  for (const note of notes) {
+    if (!note?.trusted) continue;
+    const body = String(note.body ?? '').trim();
+    const firstLine = body.split(/\r?\n/, 1)[0].trim();
+    for (const command of COMMANDS) {
+      if (command.re.test(firstLine)) {
+        const typeMatch = firstLine.match(/accept-feedback\s+(story|spike|bug)/);
+        commands.push({
+          name: command.name,
+          type: typeMatch?.[1] ?? '',
+          note_id: note.id ?? null,
+          author: note.author ?? '',
+          created_at: note.created_at ?? '',
+          body: firstLine,
+        });
+      }
+    }
+  }
+  return commands.sort((left, right) =>
+    String(left.created_at).localeCompare(String(right.created_at)),
+  );
+}
+
+function latestCommand(commands) {
+  return commands.at(-1) ?? null;
+}
+
+function hasAcceptedMarker(notes) {
+  return notes.some(
+    (note) => note?.trusted && String(note.body ?? '').includes('bmad-glab-feedback:accepted'),
+  );
+}
+
+function failureAttempts(notes) {
+  let attempts = 0;
+  let lastFailureAt = '';
+  for (const note of notes) {
+    const match = String(note.body ?? '').match(/<!--\s*bmad-glab:failed\b[^>]*-->/);
+    if (match) {
+      attempts += 1;
+      lastFailureAt = note.created_at ?? lastFailureAt;
+    }
+  }
+  return { attempts, lastFailureAt };
+}
+
+function activeBlockers(links = []) {
+  if (!Array.isArray(links)) return [];
+  return links.filter((link) => {
+    const type = String(link.link_type ?? link.type ?? '').toLowerCase();
+    if (!['is_blocked_by', 'blocked_by'].includes(type)) return false;
+    return String(link.state ?? 'opened').toLowerCase() !== 'closed';
+  });
+}
+
+export function reduceIssue({
+  issue,
+  notes = [],
+  links = [],
+  policy,
+  now = new Date(),
+  actor = 'bmad-glab',
+  leaseTtlMinutes = 180,
+} = {}) {
+  if (!issue) return { action: 'skip', reason: 'issue_missing' };
+  if (!policy?.enabled) return { action: 'skip', reason: 'policy_disabled' };
+  const intakeMode = policy.intake?.mode ?? 'off';
+  if (!VALID_MODES.has(intakeMode) || intakeMode === 'off') {
+    return { action: 'skip', reason: 'intake_mode_off' };
+  }
+  const schedule = currentScheduleWindow(policy, now);
+  if (!schedule.open) return { action: 'skip', reason: 'outside_schedule_window', schedule };
+  if (issue.state === 'closed') return { action: 'skip', reason: 'issue_closed' };
+  const labels = (issue.labels ?? []).map((label) => String(label));
+  const lowerLabels = new Set(labels.map((label) => label.toLowerCase()));
+  const commands = parseTrustedCommands(notes);
+  const command = latestCommand(commands);
+  if (command?.name === 'pause')
+    return { action: 'pause', reason: 'trusted_pause_command', command };
+  if (command?.name === 'drop') return { action: 'drop', reason: 'trusted_drop_command', command };
+  if (lowerLabels.has('needs-human')) {
+    return { action: 'needs_human', reason: 'human_gate_label' };
+  }
+  const feedbackLabels = labels.filter((label) => label.toLowerCase().startsWith('feedback:'));
+  if (feedbackLabels.length > 0) {
+    const external = policy.intake?.external_feedback ?? {};
+    if (!external.enabled) {
+      return { action: 'skip', reason: 'external_feedback_disabled', labels: feedbackLabels };
+    }
+    if (!hasAcceptedMarker(notes)) {
+      return {
+        action: external.require_human_acceptance === false ? 'feedback_proposal' : 'needs_human',
+        reason: 'external_feedback_requires_acceptance',
+        labels: feedbackLabels,
+      };
+    }
+  }
+  const matchedTypes = typeMatches(labels, policy);
+  if (matchedTypes.length === 0) {
+    const triageMode = policy.intake?.triage?.mode ?? 'off';
+    if (triageMode === 'off') return { action: 'skip', reason: 'missing_type' };
+    if (command?.name === 'admit') {
+      return { action: 'admit_without_type', reason: 'admission_requires_type', command };
+    }
+    return { action: 'triage_required', reason: 'missing_type', mode: triageMode };
+  }
+  if (matchedTypes.length > 1) {
+    return { action: 'skip', reason: 'type_conflict', types: matchedTypes };
+  }
+  const type = matchedTypes[0];
+  if (type === 'epic') {
+    return { action: 'container', reason: 'epic_container', type, commands };
+  }
+  if (
+    (policy.intake?.control?.human_gate_labels ?? []).some((label) =>
+      lowerLabels.has(String(label).toLowerCase()),
+    )
+  ) {
+    return { action: 'needs_human', reason: 'human_gate_label', type };
+  }
+  if (command?.name === 'accept-feedback') {
+    return { action: 'needs_human', reason: 'acceptance_requires_feedback_flow', type, command };
+  }
+  const activeLeases = parseLeaseMarkers(notes, now).filter((lease) => lease.actor !== actor);
+  if (activeLeases.length > 0) {
+    return { action: 'busy', reason: 'active_lease', leases: activeLeases, type };
+  }
+  const blockers = activeBlockers(links);
+  if (blockers.length > 0) {
+    return { action: 'blocked', reason: 'issue_blocked_by_open_issue', blockers, type };
+  }
+  const state = issueState(issue, DEFAULT_STATUS_LABELS);
+  if (!(policy.consume?.statuses ?? ['backlog']).includes(state)) {
+    return { action: 'skip', reason: 'status_not_consumable', status: state, type };
+  }
+  const excluded = (policy.consume?.exclude_labels ?? []).some((label) =>
+    lowerLabels.has(String(label).toLowerCase()),
+  );
+  if (excluded) return { action: 'skip', reason: 'excluded_label', type };
+  const scopeLabels = policy.consume?.scope_labels ?? [];
+  if (
+    scopeLabels.length > 0 &&
+    !scopeLabels.some((label) => lowerLabels.has(String(label).toLowerCase()))
+  ) {
+    return { action: 'skip', reason: 'scope_label_missing', type };
+  }
+  const failures = failureAttempts(notes);
+  const maxAttempts = Number(policy.consume?.max_attempts ?? 3);
+  if (failures.attempts >= maxAttempts) {
+    const retryAfterFailure =
+      command?.name === 'retry' &&
+      new Date(command.created_at).getTime() > new Date(failures.lastFailureAt).getTime();
+    if (!retryAfterFailure) {
+      return {
+        action: 'retry_exhausted',
+        reason: 'max_attempts_reached',
+        attempts: failures.attempts,
+        type,
+      };
+    }
+  }
+  return {
+    action: 'ready',
+    reason: 'explicit_type_fast_path',
+    type,
+    status: state,
+    commands,
+    attempts: failures.attempts,
+    lease_ttl_minutes: leaseTtlMinutes,
+  };
+}

@@ -14,7 +14,11 @@ refined: true
 hitl: false
 risk: "medium"
 remote: "https://github.com/wqwz111/bmad-glab/issues/18"
-tracker_status: backlog
+tracker_status: "backlog"
+origin: "planned_issue"
+admitted_at: "2027-01-01T16:04:29Z"
+admitted_from_hash: "sha256:bf485fa0cafe20e769b1359106e3b2b9372642a1ca9c46334a98443e85be71a3"
+issue_repo: "wqwz111/bmad-glab"
 ---
 
 # 三宿主兼容、打包与只读发布检查

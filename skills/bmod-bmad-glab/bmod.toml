@@ -1,0 +1,45 @@
+[bmod]
+code = "bmad-glab"
+version = "0.1.0"
+update_source = "github:wqwz111/bmad-glab/skills"
+changelog_url = "https://github.com/wqwz111/bmad-glab/blob/main/README.md"
+skills = ["bmad-glab-story-init",
+  "bmad-glab-story-build",
+  "bmad-glab-story-open-mr",
+  "bmad-glab-story-review",
+  "bmad-glab-story-mr-check",
+  "bmad-glab-story-sync-content",
+  "bmad-glab-story-sync",
+  "bmad-glab-gitlab-ops",
+  "bmad-glab-story-setup-ci",
+  "bmad-glab-story-context",
+  "bmad-glab-feedback-intake",
+  "bmad-glab-autopilot",
+  "bmad-glab-story-setup-autopilot"]
+required_skills = [
+  { skill = "bmad", version = "7.2.1", source = "github:bmad-code-org/BMAD-METHOD/skills/core-tools" },
+  { skill = "bmad-agent-po", version = "7.2.1", source = "github:bmad-code-org/BMAD-METHOD/skills/method" },
+  { skill = "bmad-build", version = "7.2.1", source = "github:bmad-code-org/BMAD-METHOD/skills/method" },
+]
+recommended_skills = [
+  { skill = "bmad-code-review", version = "7.2.1", source = "github:bmad-code-org/BMAD-METHOD/skills/method" },
+  { skill = "bmad-retrospective", version = "7.2.1", source = "github:bmad-code-org/BMAD-METHOD/skills/method" },
+  { skill = "bmad-tea", version = "4.10.3", source = "github:bmad-code-org/BMAD-TEA/skills" },
+]
+pre_install_message = '''
+bmad-glab requires BMad v7.2.1 or later with Method and TEA 4.10.3, Node.js 22+, uv, and glab for real GitLab operations. It does not support BMad v6.
+'''
+post_install_message = '''
+bmad-glab is ready. Run bmad setup bmad-glab, then bmad-glab-story-init from the main checkout. Verification uses fake glab, temporary Git repositories, and API contracts when no live GitLab project is available.
+'''
+tour_highlights = [
+  { skills = ["bmad-glab-story-build"], text = "**One Story, One Worktree, One MR** — claim a GitLab issue, run the TEA gate, build with bmad-build, and open a merge request that closes the issue" },
+  { skills = ["bmad-glab-story-sync", "bmad-glab-story-setup-ci"], text = "**Done Means Merged** — verify merged MR proof, mirror status, clean worktrees, and support MR, schedule, API, and webhook triggers" },
+  { skills = ["bmad-glab-autopilot", "bmad-glab-feedback-intake"], text = "**Default Autopilot with Isolated Feedback** — issue-first Intake, leases, model proposals, explicit acceptance, and auto-merge off by default" },
+]
+
+[[bmod.config_questions]]
+key = "worktree_root"
+prompt = "Where should Story Build create its git worktrees? A relative path is resolved against the main checkout."
+default = "{project-root}/../{directory_name}-worktrees"
+

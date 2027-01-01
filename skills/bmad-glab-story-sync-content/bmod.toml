@@ -1,0 +1,10 @@
+[skill]
+bmod = "bmod-bmad-glab"
+source = "github:wqwz111/bmad-glab/skills"
+
+[skill.help]
+phase = "implement"
+when = "Synchronize a local BMAD ticket title and description to its live GitLab issue with dry-run, check mode, SHA-256 baselines, remote-edit conflict detection, and external-feedback source isolation."
+not_when = "No BMAD v7 ticket tree or no GitLab issue context"
+writes = "See SKILL.md; dry-run modes perform no writes"
+

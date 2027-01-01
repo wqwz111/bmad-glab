@@ -13,6 +13,10 @@ companions: ["docs/capability-matrix.md"]
 after: []
 refined: true
 risk: high
+origin: "planned_issue"
+admitted_at: "2027-01-01T16:03:26Z"
+admitted_from_hash: "sha256:7ed03e41f7ed76d5bfbd93ac6550463deaaa893c6747a8648fe7530b6384e115"
+issue_repo: "wqwz111/bmad-glab"
 ---
 
 # GitLab 控制面与工程基线
@@ -27,13 +31,13 @@ risk: high
 
 ## Requirements
 
-- **E01-REQ-01 — 工程与宿主基线：WHEN 安装或测试包时，系统 shall 暴露 v0.1.0 的 Codex、OpenCode v2 与 BMAD 模块入口并共用 skills 唯一事实源。**
-- **E01-REQ-02 — 项目解析：WHEN 解析本地 remote、CI 变量或 [tickets] repo 时，系统 shall 支持嵌套 GitLab namespace 与 host 并输出规范化 issue/code project。**
-- **E01-REQ-03 — 跨项目边界：IF issueProject 与 codeProject 的 host 不兼容或调用路由错误，THEN 系统 shall 在任何写入前 fail-closed。**
-- **E01-REQ-04 — GitLab store：WHEN Sofia 查看工单时，系统 shall 用完整 store = gitlab 配置并通过 tickets.py status/trace/mirror 维护本地树。**
-- **E01-REQ-05 — 工单映射：WHEN 发布或同步工单时，系统 shall 使用 milestone、类型/状态/风险标签、relates_to 父级和 is_blocked_by 依赖表达 BMAD 关系。**
-- **E01-REQ-06 — 原子 Ops：WHEN 调用共享 Ops 动作时，系统 shall 以 glab api 校验项目、MR head SHA 与 Pipeline 五态并输出可审计 JSON。**
-- **E01-REQ-07 — 上下文与 TEA：WHEN 开始或验证 story 时，系统 shall 解析 worktree/branch/TEA artifacts 并在版本、路径或 gate 不合规时 fail-closed。**
+- **E01-REQ-01 (OKR-1) — 工程与宿主基线：WHEN 安装或测试包时，系统 shall 暴露 v0.1.0 的 Codex、OpenCode v2 与 BMAD 模块入口并共用 skills 唯一事实源。**
+- **E01-REQ-02 (OKR-2) — 项目解析：WHEN 解析本地 remote、CI 变量或 [tickets] repo 时，系统 shall 支持嵌套 GitLab namespace 与 host 并输出规范化 issue/code project。**
+- **E01-REQ-03 (OKR-2) — 跨项目边界：IF issueProject 与 codeProject 的 host 不兼容或调用路由错误，THEN 系统 shall 在任何写入前 fail-closed。**
+- **E01-REQ-04 (OKR-1) — GitLab store：WHEN Sofia 查看工单时，系统 shall 用完整 store = gitlab 配置并通过 tickets.py status/trace/mirror 维护本地树。**
+- **E01-REQ-05 (OKR-2) — 工单映射：WHEN 发布或同步工单时，系统 shall 使用 milestone、类型/状态/风险标签、relates_to 父级和 is_blocked_by 依赖表达 BMAD 关系。**
+- **E01-REQ-06 (OKR-2) — 原子 Ops：WHEN 调用共享 Ops 动作时，系统 shall 以 glab api 校验项目、MR head SHA 与 Pipeline 五态并输出可审计 JSON。**
+- **E01-REQ-07 (OKR-1) — 上下文与 TEA：WHEN 开始或验证 story 时，系统 shall 解析 worktree/branch/TEA artifacts 并在版本、路径或 gate 不合规时 fail-closed。**
 
 ## Story Coverage Matrix
 

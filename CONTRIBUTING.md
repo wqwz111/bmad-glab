@@ -53,3 +53,4 @@ uv run _bmad/method/scripts/tickets.py --project-root . status
 - GitLab 边界使用 fake `glab` 可执行文件、临时 Git 仓库和本地 HTTP/CLI 契约驱动器。
 - 新增或改变命令参数、JSON 输出、标签、状态或安全边界时，同步更新契约测试和文档。
 - TEA 产物位于 `_bmad-output/test-artifacts/`，包括 test-design、test-review、trace 与 gate 决策。
+- GitLab 产品验证只使用 fake `glab`、临时 Git 仓库与契约测试；真实 GitLab、真实 OpenCode v2 与 GitHub Actions dogfood 运行如未执行，必须在 result 中明确标记未验证，不得写成通过。

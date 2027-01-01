@@ -1,0 +1,166 @@
+name: BMAD Story Sync
+
+# Installed by bmad-gh (Story Setup CI), together with .github/scripts/bmad-story-sync.mjs.
+# Same-repo: when a merged PR closes a ticket's issue as completed, runs Story Sync's script for that
+# one issue and mirrors `tracker_status: done` into BMad's ticket tree. Cross-repo: manual
+# workflow_dispatch, schedule, and a validated repository_dispatch from the issue repository run
+# against issueRepo and push only to codeRepo.
+# Needs BMad v7.2.1+ with Sofia's GitHub ticketing store, and BMad's `_bmad/` folder committed.
+
+on:
+  issues:
+    types: [closed]
+  workflow_dispatch:
+    inputs:
+      issue:
+        description: "只同步指定 issue 编号；留空则全量同步"
+        required: false
+        type: string
+  repository_dispatch:
+    types: [bmad-story-sync-closed]
+  schedule:
+    # Cross-repository fallback; the resolver skips this event when issueRepo == codeRepo.
+    - cron: '17 * * * *'
+
+concurrency:
+  group: bmad-story-sync
+  cancel-in-progress: false
+
+permissions:
+  contents: write
+  issues: write
+  pull-requests: read
+
+jobs:
+  sync:
+    # Same-repo issues.closed keeps the existing completed guard. Manual, scheduled, and validated
+    # repository_dispatch events use the script's boundary/event validation instead.
+    if: github.event.issue.state_reason == 'completed' || github.event_name == 'workflow_dispatch' || github.event_name == 'repository_dispatch' || github.event_name == 'schedule'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          ref: main
+          # 可选仓库 secret：配置时 checkout 通过 SSH Deploy Key 认证；未配置时保持默认 GITHUB_TOKEN/HTTPS。
+          ssh-key: ${{ secrets.TICKET_SYNC_DEPLOY_KEY }}
+
+      - name: Select ticket sync push authentication
+        run: |
+          ORIGIN_URL=$(git remote get-url origin)
+          case "$ORIGIN_URL" in
+            git@*|ssh://*) echo "Ticket tree push authentication: SSH deploy key." ;;
+            https://*) echo "Ticket tree push authentication: GITHUB_TOKEN/HTTPS." ;;
+            *) echo "::error::Unsupported origin URL for ticket sync push: $ORIGIN_URL" >&2; exit 1 ;;
+          esac
+
+      # BMad runs its Python scripts through uv. Pinned to a commit: this job can push to main,
+      # and a third-party tag can be moved.
+      - uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2 # v10.3.3
+
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
+        with:
+          node-version: lts/*
+
+      - name: Resolve Story Sync event
+        id: event
+        env:
+          DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+        run: |
+          PLAN="$RUNNER_TEMP/bmad-story-sync-plan.json"
+          node .github/scripts/bmad-story-sync.mjs --workflow-plan > "$PLAN"
+          cat "$PLAN"
+          {
+            echo "skip=$(jq -r 'if .skip == true then "true" else "false" end' "$PLAN")"
+            echo "same_repo=$(jq -r 'if .same_repo == true then "true" else "false" end' "$PLAN")"
+            echo "mode=$(jq -r '.mode // ""' "$PLAN")"
+            echo "issue=$(jq -r '.issue // ""' "$PLAN")"
+          } >> "$GITHUB_OUTPUT"
+
+      - name: Mirror the closed issue into the ticket tree
+        if: steps.event.outputs.skip != 'true' && steps.event.outputs.same_repo == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+          ISSUE_NUMBER: ${{ steps.event.outputs.issue }}
+          EVENT_MODE: ${{ steps.event.outputs.mode }}
+        run: |
+          # All the logic is in the script, the same one Story Sync runs. It reads the store's
+          # repository and label names from _bmad/custom/ticketing-store-config.toml.
+          REPORT="$RUNNER_TEMP/bmad-story-sync.json"
+          if [ "$EVENT_MODE" = "dispatch" ]; then
+            node .github/scripts/bmad-story-sync.mjs --dispatch > "$REPORT"
+          elif [ -n "$ISSUE_NUMBER" ]; then
+            node .github/scripts/bmad-story-sync.mjs \
+              --issue "$ISSUE_NUMBER" --event-repo "$GITHUB_REPOSITORY" > "$REPORT"
+          else
+            node .github/scripts/bmad-story-sync.mjs > "$REPORT"
+          fi
+          cat "$REPORT"
+
+          SKIPPED=$(jq -r '.skipped // empty' "$REPORT")
+          if [ -n "$SKIPPED" ]; then
+            echo "::notice::$SKIPPED"
+          fi
+          if [ "$(jq '.needs_decision | length' "$REPORT")" != "0" ]; then
+            echo "::warning::Story Sync needs a decision. Run Story Sync manually to review."
+          fi
+
+      - name: Mirror the external issue repository into the ticket tree
+        if: steps.event.outputs.skip != 'true' && steps.event.outputs.same_repo == 'false'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TICKET_ISSUE_TOKEN: ${{ secrets.TICKET_ISSUE_TOKEN }}
+          DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+          ISSUE_NUMBER: ${{ steps.event.outputs.issue }}
+          EVENT_MODE: ${{ steps.event.outputs.mode }}
+        run: |
+          REPORT="$RUNNER_TEMP/bmad-story-sync.json"
+          if [ "$EVENT_MODE" = "dispatch" ]; then
+            node .github/scripts/bmad-story-sync.mjs --dispatch > "$REPORT"
+          elif [ -n "$ISSUE_NUMBER" ]; then
+            node .github/scripts/bmad-story-sync.mjs --issue "$ISSUE_NUMBER" > "$REPORT"
+          else
+            node .github/scripts/bmad-story-sync.mjs > "$REPORT"
+          fi
+          cat "$REPORT"
+
+          SKIPPED=$(jq -r '.skipped // empty' "$REPORT")
+          if [ -n "$SKIPPED" ]; then
+            echo "::notice::$SKIPPED"
+          fi
+          if [ "$(jq '.needs_decision | length' "$REPORT")" != "0" ]; then
+            echo "::warning::Story Sync needs a decision. Run Story Sync manually to review."
+          fi
+
+      - name: Commit and push
+        if: steps.event.outputs.skip != 'true'
+        env:
+          ISSUE_NUMBER: ${{ steps.event.outputs.issue }}
+        run: |
+          REPORT="$RUNNER_TEMP/bmad-story-sync.json"
+          FILES="$RUNNER_TEMP/bmad-story-sync.files"
+          jq -r '.changed_files[]?' "$REPORT" > "$FILES"
+          if [ ! -s "$FILES" ]; then
+            echo "No ticket file changed."
+            exit 0
+          fi
+          # Canonical github-actions[bot] identity — 41898282 is the bot's user ID.
+          # This exact pair is what makes commits show as authored by the bot in the UI; do not "fix" it.
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          # Only the ticket files the script wrote, never the rest of the output folder.
+          git --literal-pathspecs add --pathspec-from-file="$FILES"
+          if git diff --cached --quiet; then
+            echo "No file changes detected (already mirrored)."
+            exit 0
+          fi
+          git commit -m "$(jq -r --arg n "$ISSUE_NUMBER" '
+            (.synced[0] // {}) as $s
+            | if $s.to == "done" then "chore(sync): mark ticket \($s.ref) done (PR #\($s.pr))"
+              elif $n != "" then "chore(sync): mirror issue #\($n) into the ticket tree"
+              else "chore(sync): mirror GitHub ticket status" end' "$REPORT")"
+          # --autostash: LFS-tracked files are checked out as pointers (no lfs: true),
+          # so the index sees them as unstaged. The rebase needs a clean tree even
+          # though those changes are unrelated.
+          git pull --rebase --autostash
+          git push

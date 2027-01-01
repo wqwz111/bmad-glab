@@ -1,0 +1,225 @@
+import { spawnSync } from 'node:child_process';
+import { createHash } from 'node:crypto';
+import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import path from 'node:path';
+import { describe, expect, it } from 'vitest';
+import { addMergeRequest, createTempProject, REPO_ROOT } from '../fixtures/gitlab-fixture.mjs';
+
+const SYNC_SCRIPT = path.join(
+  REPO_ROOT,
+  'skills/bmad-glab-story-sync/scripts/sync-gitlab-status.mjs',
+);
+const CONTENT_SCRIPT = path.join(
+  REPO_ROOT,
+  'skills/bmad-glab-story-sync-content/scripts/sync-issue-content.mjs',
+);
+
+function sha256(value) {
+  return createHash('sha256').update(String(value)).digest('hex');
+}
+function contentHash(title, body) {
+  return sha256(`${title}\n${body}`);
+}
+function run(script, fixture, args) {
+  return spawnSync(process.execPath, [script, ...args], {
+    cwd: fixture.root,
+    env: {
+      ...fixture.glab.env,
+      BMAD_GITLAB_ISSUE_TOKEN: 'issue-token',
+      BMAD_GITLAB_CODE_TOKEN: 'code-token',
+    },
+    encoding: 'utf8',
+  });
+}
+function storyPath(fixture) {
+  return path.join(
+    fixture.root,
+    '_bmad-output/initiative-demo/tickets/epic-demo/tickets/story-demo.md',
+  );
+}
+function localBody(fixture) {
+  return JSON.parse(
+    spawnSync(
+      'uv',
+      ['run', '_bmad/method/scripts/tickets.py', '--project-root', fixture.root, 'body', '1.1'],
+      { cwd: fixture.root, encoding: 'utf8' },
+    ).stdout,
+  );
+}
+
+describe('Story Sync lifecycle and merge proof', () => {
+  it('dry-run mirrors nothing and execution mirrors open issue status and assignee', () => {
+    const fixture = createTempProject();
+    const before = readFileSync(storyPath(fixture), 'utf8');
+    const dry = run(SYNC_SCRIPT, fixture, ['--project-root', fixture.root, '--dry-run']);
+    expect(dry.status, dry.stderr || dry.stdout).toBe(0);
+    expect(JSON.parse(dry.stdout).planned[0].tracker_status).toBe('backlog');
+    expect(readFileSync(storyPath(fixture), 'utf8')).toBe(before);
+
+    const real = run(SYNC_SCRIPT, fixture, ['--project-root', fixture.root, '--no-cleanup']);
+    expect(real.status, real.stderr || real.stdout).toBe(0);
+    const after = readFileSync(storyPath(fixture), 'utf8');
+    expect(after).toMatch(/^tracker_status: backlog$/m);
+    expect(after).toMatch(/^assignee: "?maintainer"?$/m);
+  });
+
+  it('marks done only when a merged default-branch MR proves the close', () => {
+    const fixture = createTempProject();
+    addMergeRequest(fixture.state, 'platform/issue-tracker', {
+      iid: 10,
+      title: 'Story 1.1',
+      description: 'Closes #42',
+      state: 'merged',
+      merged_at: '2027-01-01T00:00:00Z',
+      source_branch: 'story/1.1-demo',
+      target_branch: 'main',
+      sha: 'c'.repeat(40),
+    });
+    const project = fixture.state.projects['gitlab.example.com/platform/issue-tracker'];
+    project.issues['42'].state = 'closed';
+    project.issues['42'].labels = ['story'];
+    project.closed_by['42'] = [project.merge_requests['10']];
+    fixture.glab.writeState(fixture.state);
+    const result = run(SYNC_SCRIPT, fixture, ['--project-root', fixture.root, '--no-cleanup']);
+    expect(result.status, result.stderr || result.stdout).toBe(0);
+    const report = JSON.parse(result.stdout);
+    expect(report.planned[0].tracker_status).toBe('done');
+    expect(report.planned[0].proof.verified).toBe(true);
+    expect(readFileSync(storyPath(fixture), 'utf8')).toMatch(/^tracker_status: done$/m);
+  });
+
+  it('does not mark done for a manual close without proof, but mirrors dropped', () => {
+    const fixture = createTempProject();
+    let state = fixture.glab.readState();
+    state.projects['gitlab.example.com/platform/issue-tracker'].issues['42'].state = 'closed';
+    state.projects['gitlab.example.com/platform/issue-tracker'].issues['42'].labels = ['story'];
+    fixture.glab.writeState(state);
+    const manual = run(SYNC_SCRIPT, fixture, ['--project-root', fixture.root, '--no-cleanup']);
+    expect(manual.status).toBe(0);
+    const report = JSON.parse(manual.stdout);
+    expect(report.decisions[0].reason).toBe('needs_decision');
+    expect(readFileSync(storyPath(fixture), 'utf8')).not.toMatch(/^tracker_status: done$/m);
+
+    state = fixture.glab.readState();
+    state.projects['gitlab.example.com/platform/issue-tracker'].issues['42'].labels = [
+      'story',
+      'dropped',
+    ];
+    fixture.glab.writeState(state);
+    const dropped = run(SYNC_SCRIPT, fixture, ['--project-root', fixture.root, '--no-cleanup']);
+    expect(dropped.status).toBe(0);
+    expect(JSON.parse(dropped.stdout).planned[0].tracker_status).toBe('dropped');
+    expect(readFileSync(storyPath(fixture), 'utf8')).toMatch(/^tracker_status: dropped$/m);
+  });
+});
+
+describe('Story Sync Content', () => {
+  function seedBaseline(fixture, issue, body) {
+    const statePath = path.join(fixture.root, '_bmad-output/.bmad-glab/content-state.json');
+    mkdirSync(path.dirname(statePath), { recursive: true });
+    const state = {
+      version: 1,
+      issues: {
+        'gitlab.example.com/platform/issue-tracker#42': {
+          title_sha256: sha256(issue.title),
+          remote_sha256: contentHash(issue.title, issue.description),
+          local_sha256: contentHash(body.title, body.body),
+          updated_at: '2027-01-01T00:00:00Z',
+        },
+      },
+    };
+    writeFileSync(statePath, JSON.stringify(state, null, 2));
+    return statePath;
+  }
+
+  it('detects missing baseline, updates with write-before-reread guard, and reports conflicts', () => {
+    const fixture = createTempProject();
+    const statePath = path.join(fixture.root, '_bmad-output/.bmad-glab/content-state.json');
+    const missing = run(CONTENT_SCRIPT, fixture, [
+      '--project-root',
+      fixture.root,
+      '--state-file',
+      statePath,
+      '--dry-run',
+    ]);
+    expect(missing.status).toBe(0);
+    expect(JSON.parse(missing.stdout).items[0].reason).toBe('baseline_missing');
+
+    const state = fixture.glab.readState();
+    const issue = state.projects['gitlab.example.com/platform/issue-tracker'].issues['42'];
+    const body = localBody(fixture);
+    seedBaseline(fixture, issue, body);
+
+    const file = storyPath(fixture);
+    const changed = readFileSync(file, 'utf8').replace(
+      'Demo story.\n',
+      'Demo story updated locally.\n',
+    );
+    writeFileSync(file, changed);
+    const check = run(CONTENT_SCRIPT, fixture, [
+      '--project-root',
+      fixture.root,
+      '--state-file',
+      statePath,
+      '--check',
+    ]);
+    expect(check.status).toBe(1);
+    expect(JSON.parse(check.stdout).items[0].status).toBe('update');
+    const writesAfterCheck = fixture.glab.readState().calls.filter((call) => call.method === 'PUT');
+    expect(writesAfterCheck).toHaveLength(0);
+
+    const update = run(CONTENT_SCRIPT, fixture, [
+      '--project-root',
+      fixture.root,
+      '--state-file',
+      statePath,
+    ]);
+    expect(update.status, update.stderr || update.stdout).toBe(0);
+    expect(JSON.parse(update.stdout).items[0].status).toBe('update');
+    const updatedIssue =
+      fixture.glab.readState().projects['gitlab.example.com/platform/issue-tracker'].issues['42'];
+    expect(updatedIssue.description).toContain('updated locally');
+
+    const remoteRace = fixture.glab.readState();
+    remoteRace.race = {
+      issue_iid: 42,
+      description: 'Remote changed during write.',
+    };
+    fixture.glab.writeState(remoteRace);
+    writeFileSync(
+      file,
+      readFileSync(file, 'utf8').replace('updated locally.', 'updated locally again.'),
+    );
+    const race = run(CONTENT_SCRIPT, fixture, [
+      '--project-root',
+      fixture.root,
+      '--state-file',
+      statePath,
+    ]);
+    expect(race.status).toBe(2);
+    expect(JSON.parse(race.stdout).error).toBe('remote_changed');
+  }, 30000);
+
+  it('isolates accepted external feedback unless explicitly allowed', () => {
+    const fixture = createTempProject();
+    const statePath = path.join(fixture.root, '_bmad-output/.bmad-glab/content-state.json');
+    const state = fixture.glab.readState();
+    const issue = state.projects['gitlab.example.com/platform/issue-tracker'].issues['42'];
+    const body = localBody(fixture);
+    seedBaseline(fixture, issue, body);
+    const file = storyPath(fixture);
+    writeFileSync(
+      file,
+      readFileSync(file, 'utf8').replace('hitl: false', 'feedback_accepted: true\nhitl: false'),
+    );
+    const isolated = run(CONTENT_SCRIPT, fixture, [
+      '--project-root',
+      fixture.root,
+      '--state-file',
+      statePath,
+      '--dry-run',
+    ]);
+    expect(isolated.status).toBe(0);
+    expect(JSON.parse(isolated.stdout).items[0].reason).toBe('external_feedback_source_isolated');
+  });
+});

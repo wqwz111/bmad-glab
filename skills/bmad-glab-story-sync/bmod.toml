@@ -1,0 +1,10 @@
+[skill]
+bmod = "bmod-bmad-glab"
+source = "github:wqwz111/bmad-glab/skills"
+
+[skill.help]
+phase = "implement"
+when = "Mirror GitLab issue lifecycle into the local BMAD ticket tree from the main checkout, require merged-MR proof for done, handle dropped and explicit manual closes, report completed epics, and clean up merged worktrees."
+not_when = "No BMAD v7 ticket tree or no GitLab issue context"
+writes = "See SKILL.md; dry-run modes perform no writes"
+

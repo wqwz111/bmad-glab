@@ -13,6 +13,10 @@ companions: ["docs/capability-matrix.md"]
 after: []
 refined: true
 risk: high
+origin: "planned_issue"
+admitted_at: "2027-01-01T16:03:29Z"
+admitted_from_hash: "sha256:e94742932c50b78e13e0b098d6b5fd1f6579e47c94de4dfbedfc0cd30d931be2"
+issue_repo: "wqwz111/bmad-glab"
 ---
 
 # 手工交付闭环与 13 个 GitLab Skills
@@ -27,15 +31,15 @@ risk: high
 
 ## Requirements
 
-- **E02-REQ-01 — 工单领取：WHEN Story Build 选择就绪工单时，系统 shall 校验 live issue，领取状态并创建或复用 story/<ticket_key> worktree。**
-- **E02-REQ-02 — 守卫与交接：WHEN 构建或外部编排接管时，系统 shall 执行 admission/feedback/path/TEA guardrails 并按 stop_after 输出真实副作用。**
-- **E02-REQ-03 — Open MR：WHEN 推送 story 分支时，系统 shall 创建或更新 MR、写入精确 closing reference、应用双项目标签并保持幂等。**
-- **E02-REQ-04 — Review：WHEN 对 MR 追加评审时，系统 shall 运行独立评审与 TEA 重验，只在通过后提交并推送修复。**
-- **E02-REQ-05 — MR Check：WHEN 查询 MR CI 时，系统 shall 输出 green/pending/failed/timeout/no-checks，且不把 manual/no-checks 当绿灯。**
-- **E02-REQ-06 — Story Sync：WHEN issue 关闭时，系统 shall 验证同项目默认分支已合并 MR 与精确 closing reference，再镜像状态并清理本地 worktree。**
-- **E02-REQ-07 — Content Sync：WHEN 同步本地 title/body 时，系统 shall 支持 dry-run/check、哈希基线和写前重读，遇远端双改时零写入。**
-- **E02-REQ-08 — Setup CI：WHEN 安装 CI 时，系统 shall 幂等写入 .gitlab/ci 模板与脚本，保留用户自定义配置并报告 include 指令。**
-- **E02-REQ-09 — 触发模型：WHEN schedule、manual、trigger 或 webhook relay 触发时，系统 shall 以最小事件变量进入代码项目并重新读取 live issue 验证。**
+- **E02-REQ-01 (OKR-1) — 工单领取：WHEN Story Build 选择就绪工单时，系统 shall 校验 live issue，领取状态并创建或复用 story/<ticket_key> worktree。**
+- **E02-REQ-02 (OKR-1) — 守卫与交接：WHEN 构建或外部编排接管时，系统 shall 执行 admission/feedback/path/TEA guardrails 并按 stop_after 输出真实副作用。**
+- **E02-REQ-03 (OKR-2, OKR-3) — Open MR：WHEN 推送 story 分支时，系统 shall 创建或更新 MR、写入精确 closing reference、应用双项目标签并保持幂等。**
+- **E02-REQ-04 (OKR-3) — Review：WHEN 对 MR 追加评审时，系统 shall 运行独立评审与 TEA 重验，只在通过后提交并推送修复。**
+- **E02-REQ-05 (OKR-3) — MR Check：WHEN 查询 MR CI 时，系统 shall 输出 green/pending/failed/timeout/no-checks，且不把 manual/no-checks 当绿灯。**
+- **E02-REQ-06 (OKR-2, OKR-3) — Story Sync：WHEN issue 关闭时，系统 shall 验证同项目默认分支已合并 MR 与精确 closing reference，再镜像状态并清理本地 worktree。**
+- **E02-REQ-07 (OKR-3) — Content Sync：WHEN 同步本地 title/body 时，系统 shall 支持 dry-run/check、哈希基线和写前重读，遇远端双改时零写入。**
+- **E02-REQ-08 (OKR-3) — Setup CI：WHEN 安装 CI 时，系统 shall 幂等写入 .gitlab/ci 模板与脚本，保留用户自定义配置并报告 include 指令。**
+- **E02-REQ-09 (OKR-3) — 触发模型：WHEN schedule、manual、trigger 或 webhook relay 触发时，系统 shall 以最小事件变量进入代码项目并重新读取 live issue 验证。**
 
 ## Story Coverage Matrix
 

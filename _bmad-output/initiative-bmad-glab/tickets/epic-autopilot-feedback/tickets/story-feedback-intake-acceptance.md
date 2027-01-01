@@ -14,7 +14,11 @@ refined: true
 hitl: false
 risk: "high"
 remote: "https://github.com/wqwz111/bmad-glab/issues/15"
-tracker_status: backlog
+tracker_status: "backlog"
+origin: "planned_issue"
+admitted_at: "2027-01-01T16:04:21Z"
+admitted_from_hash: "sha256:6ba806efd858354c4967a267a97cdb8724f2d4488d1d37dd4d886d34b265b3bf"
+issue_repo: "wqwz111/bmad-glab"
 ---
 
 # 外部反馈模板、模型提案与显式接纳

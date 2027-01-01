@@ -1,0 +1,17 @@
+# Minimal Story Sync fragment for an existing GitLab CI root file.
+bmad-glab:sync:
+  stage: test
+  resource_group: bmad-glab-sync
+  rules:
+    - if: '$CI_PIPELINE_SOURCE == "schedule"'
+    - if: '$CI_PIPELINE_SOURCE == "web"'
+    - if: '$CI_PIPELINE_SOURCE == "api"'
+    - if: '$CI_PIPELINE_SOURCE == "trigger"'
+  script:
+    - mkdir -p .bmad-glab-output
+    - node .gitlab/bmad-glab/skills/bmad-glab-story-sync/scripts/sync-gitlab-status.mjs --project-root . --no-cleanup > .bmad-glab-output/sync.json
+  artifacts:
+    when: always
+    paths:
+      - .bmad-glab-output/sync.json
+

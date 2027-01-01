@@ -1,0 +1,10 @@
+[skill]
+bmod = "bmod-bmad-glab"
+source = "github:wqwz111/bmad-glab/skills"
+
+[skill.help]
+phase = "anytime"
+when = "Provide the shared GitLab REST v4 control plane and atomic JSON actions for issues, milestones, issue links, merge-request head checks, pipeline five-state evaluation, and comments."
+not_when = "No BMAD v7 ticket tree or no GitLab issue context"
+writes = "See SKILL.md; dry-run modes perform no writes"
+

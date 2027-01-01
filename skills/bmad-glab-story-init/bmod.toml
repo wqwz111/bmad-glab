@@ -1,0 +1,10 @@
+[skill]
+bmod = "bmod-bmad-glab"
+source = "github:wqwz111/bmad-glab/skills"
+
+[skill.help]
+phase = "implement"
+when = "Validate and connect a BMAD v7 issue-first ticket tree to Sofia's GitLab Issues store: initialize the complete GitLab store, validate live issue mappings without creating duplicates, and install the default Autopilot integration."
+not_when = "No BMAD v7 ticket tree or no GitLab issue context"
+writes = "See SKILL.md; dry-run modes perform no writes"
+

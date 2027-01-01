@@ -1,0 +1,43 @@
+{
+  "name": "bmad-glab",
+  "version": "0.1.0",
+  "description": "BMad v7 GitLab workflow delivery for Codex CLI, OpenCode v2, and BMAD modules: issue-first intake, default Autopilot, worktrees, merge requests, and pipeline-aware status sync.",
+  "author": {
+    "name": "bmad-glab contributors"
+  },
+  "homepage": "https://github.com/wqwz111/bmad-glab",
+  "repository": "https://github.com/wqwz111/bmad-glab",
+  "license": "MIT",
+  "keywords": [
+    "bmad",
+    "bmad-v7",
+    "gitlab",
+    "codex",
+    "codex-cli",
+    "opencode",
+    "stories",
+    "worktrees",
+    "issues",
+    "merge-requests"
+  ],
+  "skills": "./skills/",
+  "interface": {
+    "displayName": "bmad-glab",
+    "shortDescription": "BMad v7 GitLab workflows",
+    "longDescription": "Run BMad v7's GitLab delivery loop from Codex CLI or OpenCode v2: issue-first Intake with default-enabled BMAD Autopilot, one git worktree per ticket, a merge request that closes the issue, shared labels, and pipeline-aware status sync.",
+    "developerName": "bmad-glab contributors",
+    "category": "Developer Tools",
+    "capabilities": [
+      "Interactive",
+      "Read",
+      "Write"
+    ],
+    "websiteURL": "https://github.com/wqwz111/bmad-glab",
+    "defaultPrompt": [
+      "Use bmad-glab-story-build to build the next ready ticket.",
+      "Use bmad-glab-story-sync to sync merged GitLab issues into my BMad ticket tree.",
+      "Use bmad-glab-story-init to connect GitLab Issues and enable default Autopilot."
+    ]
+  }
+}
+

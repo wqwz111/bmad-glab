@@ -14,7 +14,11 @@ refined: true
 hitl: false
 risk: "high"
 remote: "https://github.com/wqwz111/bmad-glab/issues/16"
-tracker_status: backlog
+tracker_status: "backlog"
+origin: "planned_issue"
+admitted_at: "2027-01-01T16:04:24Z"
+admitted_from_hash: "sha256:b72b043b01f7959a2686f43b654ce9a97d3b44eba143cbdcae40d5e919fa9145"
+issue_repo: "wqwz111/bmad-glab"
 ---
 
 # Autopilot 消费、自动合并守卫与默认安装器

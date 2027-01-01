@@ -1,0 +1,10 @@
+[skill]
+bmod = "bmod-bmad-glab"
+source = "github:wqwz111/bmad-glab/skills"
+
+[skill.help]
+phase = "implement"
+when = "Install GitLab CI templates, runtime script copies, and optional webhook relay support for story sync, MR checks, schedules, manual pipelines, and cross-project triggers without overwriting user CI."
+not_when = "No BMAD v7 ticket tree or no GitLab issue context"
+writes = "See SKILL.md; dry-run modes perform no writes"
+

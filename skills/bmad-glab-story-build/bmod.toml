@@ -1,0 +1,10 @@
+[skill]
+bmod = "bmod-bmad-glab"
+source = "github:wqwz111/bmad-glab/skills"
+
+[skill.help]
+phase = "implement"
+when = "Build the next ready or named BMAD story as a GitLab merge request in its own git worktree: claim the live issue, apply admission and feedback guards, run the TEA gate, delegate implementation, and emit a structured handoff."
+not_when = "No BMAD v7 ticket tree or no GitLab issue context"
+writes = "See SKILL.md; dry-run modes perform no writes"
+

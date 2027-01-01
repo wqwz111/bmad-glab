@@ -1,0 +1,45 @@
+[[rule]]
+pattern = "GitLab Issues store|连接 GitLab|初始化 GitLab"
+skill = "bmad-glab-story-init"
+reason = "Initialize the GitLab ticketing store and validate issue-first mappings."
+
+[[rule]]
+pattern = "build story|构建工单|story worktree|MR"
+skill = "bmad-glab-story-build"
+reason = "Build a ready story in a worktree and deliver through a merge request."
+
+[[rule]]
+pattern = "merge request|MR check|pipeline status|CI 状态"
+skill = "bmad-glab-story-mr-check"
+reason = "Inspect the MR pipeline and report the five-state CI result."
+
+[[rule]]
+pattern = "sync GitLab|同步状态|merged MR|worktree cleanup"
+skill = "bmad-glab-story-sync"
+reason = "Mirror GitLab issue lifecycle into the BMAD ticket tree."
+
+[[rule]]
+pattern = "sync content|同步正文|summary conflict"
+skill = "bmad-glab-story-sync-content"
+reason = "Safely sync local ticket content with conflict detection."
+
+[[rule]]
+pattern = "autopilot|intake|glab-intake|consume"
+skill = "bmad-glab-autopilot"
+reason = "Operate the unified issue-first Autopilot engine."
+
+[[rule]]
+pattern = "feedback|外部反馈|issue template|accept-feedback"
+skill = "bmad-glab-feedback-intake"
+reason = "Manage external feedback proposals and explicit acceptance."
+
+[[rule]]
+pattern = "setup CI|GitLab CI|webhook|schedule"
+skill = "bmad-glab-story-setup-ci"
+reason = "Install GitLab CI templates and event trigger support."
+
+[[rule]]
+pattern = "setup autopilot|install autopilot|disable autopilot"
+skill = "bmad-glab-story-setup-autopilot"
+reason = "Install, inspect, or disable default Autopilot integration."
+

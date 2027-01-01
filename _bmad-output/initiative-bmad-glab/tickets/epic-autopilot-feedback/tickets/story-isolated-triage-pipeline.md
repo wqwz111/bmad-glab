@@ -14,7 +14,11 @@ refined: true
 hitl: false
 risk: "high"
 remote: "https://github.com/wqwz111/bmad-glab/issues/14"
-tracker_status: backlog
+tracker_status: "backlog"
+origin: "planned_issue"
+admitted_at: "2027-01-01T16:04:18Z"
+admitted_from_hash: "sha256:05cdfd396563386fc2a8f1c03571f73e020e040c397d58f7eb4f4d8c0c2e4e05"
+issue_repo: "wqwz111/bmad-glab"
 ---
 
 # 隔离 Triage 模型 Pipeline 与 Proposal 校验

@@ -14,7 +14,11 @@ refined: true
 hitl: false
 risk: "high"
 remote: "https://github.com/wqwz111/bmad-glab/issues/7"
-tracker_status: backlog
+tracker_status: "backlog"
+origin: "planned_issue"
+admitted_at: "2027-01-01T16:03:44Z"
+admitted_from_hash: "sha256:2f2db6a22d4e32cf535d450b971e9e523818579ab9330a916e456f3d12f4e18a"
+issue_repo: "wqwz111/bmad-glab"
 ---
 
 # 共享 GitLab Ops、Issue Links 与 CI 五态契约

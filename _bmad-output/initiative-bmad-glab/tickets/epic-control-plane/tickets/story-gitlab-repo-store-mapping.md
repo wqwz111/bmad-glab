@@ -14,7 +14,11 @@ refined: true
 hitl: false
 risk: "high"
 remote: "https://github.com/wqwz111/bmad-glab/issues/6"
-tracker_status: backlog
+tracker_status: "backlog"
+origin: "planned_issue"
+admitted_at: "2027-01-01T16:03:41Z"
+admitted_from_hash: "sha256:235f27e16cc3b6ab8abe153b8402b8c6fe62534323f7d8e84966849ca19c7b91"
+issue_repo: "wqwz111/bmad-glab"
 ---
 
 # GitLab 仓库边界解析与 Sofia 工单 Store 映射

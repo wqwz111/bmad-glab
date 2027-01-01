@@ -1,0 +1,10 @@
+[skill]
+bmod = "bmod-bmad-glab"
+source = "github:wqwz111/bmad-glab/skills"
+
+[skill.help]
+phase = "anytime"
+when = "Manage GitLab issue description templates, project and group author roles, untrusted external feedback isolation, model-generated proposals, deterministic writeback, and explicit maintainer acceptance."
+not_when = "No BMAD v7 ticket tree or no GitLab issue context"
+writes = "See SKILL.md; dry-run modes perform no writes"
+

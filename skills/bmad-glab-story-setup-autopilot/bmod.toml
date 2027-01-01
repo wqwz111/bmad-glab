@@ -1,0 +1,10 @@
+[skill]
+bmod = "bmod-bmad-glab"
+source = "github:wqwz111/bmad-glab/skills"
+
+[skill.help]
+phase = "implement"
+when = "Install, inspect, refresh, repair, disable, or re-enable the default GitLab Autopilot CI templates, runtime scripts, and policy while preserving user changes and rejecting unsafe paths."
+not_when = "No BMAD v7 ticket tree or no GitLab issue context"
+writes = "See SKILL.md; dry-run modes perform no writes"
+

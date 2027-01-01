@@ -4,6 +4,7 @@ coverage/
 .DS_Store
 .idea/
 *.tgz
+.bmad-glab-output/
 
 # 渲染缓存和个人配置留在本机；BMAD 团队配置与工单树纳入版本控制。
 _bmad/render/
