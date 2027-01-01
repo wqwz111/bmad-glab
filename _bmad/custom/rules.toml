@@ -32,7 +32,7 @@ persistent_facts = [
   "简体中文 BMAD 产物中的代码、命令、标识符、路径、分支名、标签名与提交类型前缀保持英文或仓库原有写法。",
   "非平凡改动先写或更新 _bmad-output/spec-*.md，按固定 TEA 4.10.3 门禁执行测试设计、RED→GREEN、test-review 与 trace。",
   "实现批次采用 review=high：四个独立角度（对照控制流、跨文件、测试缺口、契约标准）加一次 fresh gap sweep；Autopilot 无人值守路径不得接受手工 waiver。",
-  "本仓库由 GitHub milestones/issues 跟踪；产品能力面向 GitLab，验证使用 fake glab、临时 Git 仓库与契约测试，并明确是否缺少真实 GitLab 在线验证。",
+  "本仓库由 GitHub milestones/issues 跟踪；产品能力面向 GitLab，默认验证使用 fake glab、临时 Git 仓库与契约测试；真实 GitLab 在线验证通过 BMAD_ONLINE_GITLAB=1 门控的 scripts/online/gitlab-smoke.mjs 执行，并明确记录环境限制与未在线验证项。",
   "不得创建 tag、GitHub Release 或 GitLab Release；只有维护者显式执行发布。",
 ]
 
@@ -56,6 +56,6 @@ persistent_facts = [
   "简体中文 BMAD 产物中的代码、命令、标识符、路径、分支名、标签名与提交类型前缀保持英文或仓库原有写法。",
   "非平凡改动先写或更新 _bmad-output/spec-*.md，按固定 TEA 4.10.3 门禁执行测试设计、RED→GREEN、test-review 与 trace。",
   "实现批次采用 review=high：四个独立角度加一次 fresh gap sweep。",
-  "本仓库由 GitHub milestones/issues 跟踪；产品能力面向 GitLab，验证使用 fake glab、临时 Git 仓库与契约测试。",
+  "本仓库由 GitHub milestones/issues 跟踪；产品能力面向 GitLab，默认验证使用 fake glab、临时 Git 仓库与契约测试；真实 GitLab 在线 smoke 使用显式环境变量门控并保存脱敏证据。",
 ]
 

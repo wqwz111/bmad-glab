@@ -107,6 +107,40 @@ describe('webhook relay boundary', () => {
     });
   });
 
+  it('accepts real GitLab issue hooks whose IID lives in object_attributes and note hooks with issue.iid', () => {
+    const issueHook = {
+      object_kind: 'issue',
+      project: { path_with_namespace: 'platform/issue-tracker' },
+      object_attributes: { iid: 13, action: 'update', id: 'delivery-issue' },
+    };
+    const issueResult = validateWebhook({
+      headers: { 'x-gitlab-token': 'secret' },
+      payload: issueHook,
+      secret: 'secret',
+      allowedProjects: ['platform/issue-tracker'],
+    });
+    expect(issueResult).toMatchObject({
+      ok: true,
+      status: 202,
+      event: { kind: 'issue', issue_iid: 13, action: 'update' },
+    });
+
+    const noteHook = {
+      object_kind: 'note',
+      project: { path_with_namespace: 'platform/issue-tracker' },
+      issue: { iid: 13 },
+      object_attributes: { id: 99, note: 'hello' },
+    };
+    expect(
+      validateWebhook({
+        headers: { 'x-gitlab-token': 'secret' },
+        payload: noteHook,
+        secret: 'secret',
+        allowedProjects: ['platform/issue-tracker'],
+      }),
+    ).toMatchObject({ ok: true, status: 202, event: { kind: 'note', issue_iid: 13 } });
+  });
+
   it('triggers a pipeline with only event variables and serves HTTP webhook requests', async () => {
     const calls = [];
     const fakeFetch = async (url, options) => {

@@ -15,8 +15,8 @@ npm run test:host-compat
 
 - skills/：13 个成员 skill、bmod-bmad-glab 模块记录与全部产品脚本/资产，唯一事实源。
 - docs/：架构、能力矩阵、指南、参考与开发文档。
-- scripts/：宿主兼容、OpenCode 回归与只读发布检查。
-- tests/：fake glab、临时 Git 与临时 BMAD 工单树契约测试。
+- scripts/：宿主兼容、OpenCode 回归、只读发布检查与环境变量门控的真实 GitLab 在线 smoke。
+- tests/：fake glab、临时 Git 与临时 BMAD 工单树契约测试；在线 smoke 的默认门控/脱敏契约也在其中，但默认不访问网络。
 - .github/：本仓库 GitHub CI 与 bmad-gh dogfood 管理运行时。
 - _bmad-output/initiative-bmad-glab/：GitHub issue-first 规划工作副本。
 - _bmad-output/test-artifacts/：TEA test-design、review、trace 与 gate 证据。

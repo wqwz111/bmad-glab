@@ -1,0 +1,42 @@
+[[entry]]
+id = 1
+type = "story"
+title = "真实 GitLab 在线验证、可复用 smoke 与 v0.1.0 遗留项收口"
+description = "建立默认不运行、由环境变量门控的在线 smoke 工具，在真实 GitLab CE 19.7.0（Free plan）上验证 bmad-glab 核心与安全边界，补齐真实模型、OpenCode v2、隔离 cold review、文档和最终 GitHub 交付证据。"
+verify = "运行可复用在线 smoke（显式启用环境变量）、全量 npm run check、npm test、host/release/BMMD 校验与真实 GitHub Actions CI，并记录真实资源、IID、命令、时间与剩余未验证项。"
+covers = ["E05-REQ-01", "E05-REQ-02", "E05-REQ-03", "E05-REQ-04", "E05-REQ-05"]
+after = ["4.3"]
+hitl = false
+risk = "high"
+references = ["docs/architecture.md", "docs/capability-matrix.md", "docs/development/testing.md"]
+refine = true
+
+[[entry]]
+id = 2
+type = "bug"
+title = "修复真实 GitLab 内容同步对 description 尾随换行的规范化不一致"
+description = "真实 GitLab CE 19.7 去掉 issue description 末尾换行，而本地 tickets.py body 返回带尾随换行的正文；sync-issue-content 直接哈希原始字符串导致基线永远无法建立。"
+verify = "新增 RED→GREEN 回归测试；npm test / npm run check；真实 GitLab 内容同步基线、更新与远端冲突 smoke。"
+risk = "high"
+references = ["docs/development/testing.md", "_bmad-output/gitlab-online-verification-result.md"]
+refine = true
+
+[[entry]]
+id = 3
+type = "bug"
+title = "修复 GitLab issue webhook 事件缺少 issue.iid 时 relay 误拒"
+description = "GitLab 19.7 issue hook 使用 object_attributes.iid；relay 只读 payload.issue.iid，导致真实 webhook 返回 400 missing_issue_iid。"
+verify = "新增 RED→GREEN 行为测试；npm test / npm run check；真实 GitLab webhook 事件触发 trigger pipeline。"
+risk = "high"
+references = ["docs/development/testing.md", "_bmad-output/gitlab-online-verification-result.md"]
+refine = true
+
+[[entry]]
+id = 4
+type = "bug"
+title = "修复 GitLab Runner 注入 insteadOf/extraHeader 时 CI PAT 推送被 CI_JOB_TOKEN 覆盖"
+description = "Runner ext.conf 会把普通 HTTPS push 重写为 gitlab-ci-token 并附带 job-token header，导致 open-mr/commit-sync 的 PAT 推送 403；需用 oauth2@ URL 并清空 http.extraheader。"
+verify = "新增 Runner ext.conf 行为回归测试；npm test / npm run check；真实 GitLab CI PAT push。"
+risk = "high"
+references = ["docs/development/testing.md", "_bmad-output/gitlab-online-verification-result.md"]
+refine = true

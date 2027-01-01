@@ -78,7 +78,10 @@ function pushTarget(context, env) {
     /\/$/,
     '',
   );
-  return `${base}/${context.code_project.pathWithNamespace}.git`;
+  const target = new URL(`${base}/${context.code_project.pathWithNamespace}.git`);
+  // Do not let GitLab Runner's host-wide insteadOf rewrite replace the PAT with CI_JOB_TOKEN.
+  target.username = 'oauth2';
+  return target.toString();
 }
 
 export async function openMergeRequest(argv = process.argv.slice(2)) {
@@ -268,7 +271,18 @@ export async function openMergeRequest(argv = process.argv.slice(2)) {
         : {}),
     });
     const target = pushTarget(context, process.env);
-    const pushArgs = ['-c', 'core.hooksPath=/dev/null', 'push', '-o', 'ci.skip'];
+    const pushArgs = ['-c', 'core.hooksPath=/dev/null'];
+    if (target !== 'origin') {
+      pushArgs.push(
+        '-c',
+        'http.extraheader=',
+        '-c',
+        'credential.helper=',
+        '-c',
+        `core.askPass=${askpassPath}`,
+      );
+    }
+    pushArgs.push('push', '-o', 'ci.skip');
     if (target === 'origin') pushArgs.push('-u', 'origin', branch);
     else pushArgs.push(target, branch);
     let push;

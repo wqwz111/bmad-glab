@@ -6,7 +6,7 @@ owner: Sofia / Winston
 
 # 能力对标矩阵
 
-本矩阵逐项映射 `/root/bmad-gh` 的 13 个 skill 与横切能力。验收以 fake `glab`、临时 Git 仓库、临时 BMAD 工单树和契约测试证明；本机没有真实 GitLab 项目，因此不声明在线验证。
+本矩阵逐项映射 `/root/bmad-gh` 的 13 个 skill 与横切能力。默认验收以 fake `glab`、临时 Git 仓库、临时 BMAD 工单树和契约测试保证离线可重复；真实在线验证通过 `scripts/online/gitlab-smoke.mjs` 在具备真实凭据的环境显式执行，结果与限制见 `_bmad-output/gitlab-online-verification-result.md`。
 
 | 能力 | bmad-gh 机制 | bmad-glab GitLab 机制 | 验收标准 | Epic / Story |
 | --- | --- | --- | --- | --- |
@@ -33,3 +33,27 @@ owner: Sofia / Winston
 | 三宿主入口 | Codex、OpenCode v2、BMAD module | 同名入口，`skills/` 唯一事实源 | 清单、导出、加载、坏 skill 隔离与版本一致性测试 | E1 / 1.1、E4 / 4.2 |
 | 文档与发布 | README/docs/AGENTS/发布检查 | 中文完整文档、只读 release check、0.1.0 | 无 tag/release；版本五处一致；文档声明在线验证边界 | E4 / 4.1、4.2 |
 | 质量与 Dogfood | fake gh、临时 Git、TEA、GitHub issues | fake glab、临时 Git、TEA、GitHub milestones/issues | 全量测试/检查通过；所有 epic/story issue 与状态一致 | E4 / 4.3 |
+
+## 真实在线验证状态
+
+以下结果来自临时 GitLab CE 19.7.0（Free plan，2027-01-01）上的真实 `glab`/REST v4、shell Runner 与独立资源，不以 fake glab 结果代替。详细 IID、URL、命令与时间见 `_bmad-output/gitlab-online-verification-result.md`。
+
+| 在线能力 | 状态 | 说明 |
+| --- | --- | --- |
+| 嵌套 namespace 与双项目解析 | 已验证 | 真实 `planning/issues` 与 `delivery/code` 分离，closing reference 正确 |
+| 最小权限 token 隔离 | 已验证 | issue/code token 越项目访问被拒，sync token API 访问被拒 |
+| Issue-first store、labels、milestones、mirror | 已验证 | 真实创建/读取、状态转换与 `tickets.py mirror` |
+| Issue Links 父子关系 | 已验证 | `relates_to` 真实创建与读取 |
+| Issue Links `blocked_by` | 受环境限制 | CE Free API 返回 400；产品 fail-closed 已验证，未放宽为 `relates_to` |
+| 跨项目 MR、head 断言、merge sha | 已验证 | MR 创建/更新、错误 head 拒绝、错误 merge sha 409、正确 sha 合并 |
+| merged proof 与关闭时间新鲜度 | 已验证 | 真实 merged MR 证明通过；注入过期关闭时间被拒；无 MR 关闭进入 `needs_decision` |
+| Sync / Content Sync | 已验证 | 真实同步镜像与 content baseline/update/conflict；修复 GitLab description 尾随换行缺陷 |
+| Pipeline 五态与 timeout | 已验证 | 真实 green/failed/pending/no-checks，等待超时映射为 `timeout` |
+| Shell Runner 与受保护变量 | 已验证 | Runner online；main 可见 protected/public，非保护分支仅 public |
+| Project Access Token 推送 | 已验证 | 真实 CI job 成功；修复 Runner `insteadOf/extraHeader` 覆盖缺陷 |
+| CI_JOB_TOKEN 推送 | 受环境限制 | 真实 job 观察到 GitLab 拒绝推送；单独记录为未在线通过 |
+| Schedule / Trigger / Webhook relay | 已验证 | 真实 schedule、trigger token 与 issue webhook 触发 pipeline，事件变量匹配 |
+| Autopilot lease、assist/hitl、守卫与受控 auto-merge | 已验证 | 真实 GitLab MR/pipeline 上验证 lease、命令、路径/作者/CI/head/merge 守卫与合并闭环 |
+| 真实模型隔离路径 | 已验证（含失败处理） | `deepseek-flash` 真实 proposal 写回成功；畸形响应记录 `model_failed`，无密钥泄漏 |
+| OpenCode v2.6.7 TUI 加载 | 已验证（自动） | 隔离 XDG 下 TUI 启动、加载 bmad-glab 插件并完成 14 项插件协调 |
+| 完整长时 Codex consume 循环 | 未在线验证 | 仅完成受控单步 smoke 与 no-op stub 材质化；完整周期需在目标环境验证 |

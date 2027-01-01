@@ -28,6 +28,7 @@
     "test:host-adapter": "node scripts/host-adapter-contract.mjs",
     "test:host-compat": "node scripts/host-compat-gate.mjs",
     "test:opencode-v2": "node scripts/opencode-v2-regression.mjs",
+    "test:online": "node scripts/online/gitlab-smoke.mjs",
     "test:watch": "vitest"
   },
   "keywords": [

@@ -102,11 +102,16 @@ if [[ "${BMAD_GLAB_SYNC_SKIP_PUSH:-false}" == "true" ]]; then
 fi
 
 target=origin
+git_auth_opts=()
 token=${BMAD_GLAB_SYNC_TOKEN:-}
 if [[ -n "$token" && -n "${CI_SERVER_HOST:-}" && -n "${CI_PROJECT_PATH:-}" ]]; then
   server_base=${CI_SERVER_URL:-"https://${CI_SERVER_HOST}"}
   server_base=${server_base%/}
-  target="${server_base}/${CI_PROJECT_PATH}.git"
+  if [[ "$server_base" == *"://"* ]]; then
+    target="${server_base%%://*}://oauth2@${server_base#*://}/${CI_PROJECT_PATH}.git"
+  else
+    target="https://oauth2@${server_base#//}/${CI_PROJECT_PATH}.git"
+  fi
   askpass_file=$(mktemp)
   cat > "$askpass_file" <<'EOF'
 #!/bin/sh
@@ -119,10 +124,11 @@ EOF
   export BMAD_GLAB_GIT_PASSWORD="$token"
   export GIT_ASKPASS="$askpass_file"
   export GIT_TERMINAL_PROMPT=0
+  git_auth_opts=(-c 'http.extraheader=' -c 'credential.helper=' -c "core.askPass=$askpass_file")
 fi
 
 set +e
-fetch_output=$(git -C "$root" fetch "$target" "refs/heads/$branch" 2>&1)
+fetch_output=$(git -C "$root" "${git_auth_opts[@]}" fetch "$target" "refs/heads/$branch" 2>&1)
 fetch_status=$?
 if [[ $fetch_status -eq 0 ]]; then
   rebase_output=$(git -C "$root" rebase --autostash FETCH_HEAD 2>&1)
@@ -139,7 +145,7 @@ if [[ $rebase_status -ne 0 ]]; then
   echo "bmad-glab sync fetch/rebase failed: $sync_output" >&2
   exit 1
 fi
-push_output=$(git -C "$root" push -o ci.skip "$target" "HEAD:refs/heads/$branch" 2>&1)
+push_output=$(git -C "$root" "${git_auth_opts[@]}" push -o ci.skip "$target" "HEAD:refs/heads/$branch" 2>&1)
 push_status=$?
 set -e
 if [[ $push_status -ne 0 ]]; then

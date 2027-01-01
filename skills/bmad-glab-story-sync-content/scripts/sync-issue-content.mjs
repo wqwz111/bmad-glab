@@ -46,8 +46,15 @@ function sha256(value) {
   return createHash('sha256').update(String(value)).digest('hex');
 }
 
+function normalizeContentBody(value) {
+  // GitLab normalizes line endings and strips trailing whitespace from descriptions.
+  return String(value ?? '')
+    .replace(/\r\n?/g, '\n')
+    .trimEnd();
+}
+
 function contentHash(title, body) {
-  return sha256(`${title}\n${body ?? ''}`);
+  return sha256(`${title}\n${normalizeContentBody(body)}`);
 }
 
 async function ticketsJson(projectRoot, args) {

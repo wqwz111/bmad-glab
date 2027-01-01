@@ -18,7 +18,11 @@ function sha256(value) {
   return createHash('sha256').update(String(value)).digest('hex');
 }
 function contentHash(title, body) {
-  return sha256(`${title}\n${body}`);
+  return sha256(
+    `${title}\n${String(body ?? '')
+      .replace(/\r\n?/g, '\n')
+      .trimEnd()}`,
+  );
 }
 function run(script, fixture, args) {
   return spawnSync(process.execPath, [script, ...args], {
@@ -315,5 +319,66 @@ describe('Story Sync Content', () => {
     ]);
     expect(result.status).toBe(2);
     expect(JSON.parse(result.stdout).error).toBe('duplicate_tracker_id');
+  });
+
+  it('normalizes GitLab-stripped trailing description newlines across baseline, update and conflicts', () => {
+    const fixture = createTempProject();
+    const state = fixture.glab.readState();
+    const issue = state.projects['gitlab.example.com/platform/issue-tracker'].issues['42'];
+    const local = localBody(fixture);
+    // Real GitLab 19.7 trims trailing empty lines from issue descriptions.
+    issue.title = local.title;
+    issue.description = String(local.body).replace(/\r\n?/g, '\n').trimEnd();
+    fixture.glab.writeState(state);
+
+    const statePath = path.join(fixture.root, '_bmad-output/.bmad-glab/content-state.json');
+    const baseline = run(CONTENT_SCRIPT, fixture, [
+      '--project-root',
+      fixture.root,
+      '--state-file',
+      statePath,
+    ]);
+    expect(baseline.status, baseline.stderr || baseline.stdout).toBe(0);
+    expect(JSON.parse(baseline.stdout).items[0].status).toBe('noop');
+
+    const file = storyPath(fixture);
+    writeFileSync(file, `${readFileSync(file, 'utf8').trimEnd()}\n\n## Local update\n\n- synced\n`);
+    const update = run(CONTENT_SCRIPT, fixture, [
+      '--project-root',
+      fixture.root,
+      '--state-file',
+      statePath,
+    ]);
+    expect(update.status, update.stderr || update.stdout).toBe(0);
+    expect(JSON.parse(update.stdout).items[0].status).toBe('update');
+
+    const afterUpdateState = fixture.glab.readState();
+    const updatedIssue =
+      afterUpdateState.projects['gitlab.example.com/platform/issue-tracker'].issues['42'];
+    updatedIssue.description = String(updatedIssue.description).replace(/\r\n?/g, '\n').trimEnd();
+    fixture.glab.writeState(afterUpdateState);
+    const noop = run(CONTENT_SCRIPT, fixture, [
+      '--project-root',
+      fixture.root,
+      '--state-file',
+      statePath,
+      '--check',
+    ]);
+    expect(noop.status, noop.stderr || noop.stdout).toBe(0);
+    expect(JSON.parse(noop.stdout).items[0].status).toBe('noop');
+
+    const remoteState = fixture.glab.readState();
+    remoteState.projects['gitlab.example.com/platform/issue-tracker'].issues['42'].description +=
+      '\n\n- remote edit';
+    fixture.glab.writeState(remoteState);
+    const conflict = run(CONTENT_SCRIPT, fixture, [
+      '--project-root',
+      fixture.root,
+      '--state-file',
+      statePath,
+      '--dry-run',
+    ]);
+    expect(conflict.status, conflict.stderr || conflict.stdout).toBe(0);
+    expect(JSON.parse(conflict.stdout).items[0].reason).toBe('remote_edited');
   });
 });

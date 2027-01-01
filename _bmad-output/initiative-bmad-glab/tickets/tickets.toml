@@ -33,3 +33,12 @@ covers = ["CAP-4"]
 okrs = ["OKR-6"]
 after = [{ epic = 3, needs = "全部产品能力实现" }]
 
+[[epic]]
+id = 5
+slug = "epic-online-verification"
+title = "真实 GitLab 在线验证与 v0.1.0 遗留项收口"
+description = "使用临时真实 GitLab CE 19.7.0 执行核心控制面、Runner/Pipeline、同步、Autopilot 守卫、作用域隔离、真实模型与文档门禁验证，并记录可复用在线证据与剩余边界。"
+covers = ["CAP-4"]
+okrs = ["OKR-6"]
+after = [{ epic = 4, needs = "v0.1.0 初始交付与发布检查" }]
+

@@ -241,6 +241,20 @@ export function createTempProject({
     `url.${bare}.pushInsteadOf`,
     `https://gitlab.example.com/${effectiveCodeProject}.git`,
   );
+  git(
+    root,
+    'config',
+    '--add',
+    `url.${bare}.insteadOf`,
+    `https://oauth2@gitlab.example.com/${effectiveCodeProject}.git`,
+  );
+  git(
+    root,
+    'config',
+    '--add',
+    `url.${bare}.pushInsteadOf`,
+    `https://oauth2@gitlab.example.com/${effectiveCodeProject}.git`,
+  );
   git(root, 'push', '-u', 'origin', 'main');
   const state = makeState({ codeProject: effectiveCodeProject, issueProject });
   addIssue(state, issueProject, {

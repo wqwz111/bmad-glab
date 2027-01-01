@@ -54,16 +54,16 @@ const REQUIRED_CHECKS = [
     ],
   ],
   [
-    'node skills/bmad-glab-story-context/scripts/validate-tea-gate.mjs --project-root . --story 4.3 --run-key story-4.3',
+    'node skills/bmad-glab-story-context/scripts/validate-tea-gate.mjs --project-root . --story 5.1 --run-key story-5.1',
     'node',
     [
       'skills/bmad-glab-story-context/scripts/validate-tea-gate.mjs',
       '--project-root',
       '.',
       '--story',
-      '4.3',
+      '5.1',
       '--run-key',
-      'story-4.3',
+      'story-5.1',
     ],
   ],
 ];
@@ -171,7 +171,7 @@ export async function runReleaseCheck({
       `确认五处版本声明均为 ${effective} 且工作树干净`,
       '确认 npm run check、npm test、BMAD 校验与 Autopilot strict check 通过',
       `由维护者显式创建 tag ${tag}；本检查器不会创建 tag 或 Release`,
-      '发布前在真实 GitLab/OpenCode 环境补做在线验证并记录结果',
+      '发布前按目标环境重跑 scripts/online/gitlab-smoke.mjs，并记录真实在线结果与限制',
     ],
   };
 }

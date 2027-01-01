@@ -16,7 +16,8 @@ describe('documentation completeness and links', () => {
     expect(text).toContain('BMAD v7.2.1+');
     expect(text).toContain('TEA 4.10.3');
     expect(text).toContain('auto_merge = false');
-    expect(text).toContain('本机没有真实 GitLab 项目或凭据');
+    expect(text).toContain('scripts/online/gitlab-smoke.mjs');
+    expect(text).toContain('BMAD_ONLINE_GITLAB=1');
     for (const id of [
       'bmad-glab-story-init',
       'bmad-glab-story-build',

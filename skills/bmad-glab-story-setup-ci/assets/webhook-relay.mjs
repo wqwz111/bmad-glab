@@ -30,7 +30,9 @@ export function validateWebhook({ headers, payload, secret, allowedProjects }) {
   if (kind === 'note' && !payload.issue) {
     return { ok: false, status: 400, reason: 'issue_note_required' };
   }
-  const issueIid = Number(payload.issue?.iid ?? 0) || null;
+  // GitLab issue hooks put IID on object_attributes; note hooks include issue.
+  const issueIid =
+    Number(payload.issue?.iid ?? payload.object_attributes?.iid ?? payload.issue_iid ?? 0) || null;
   if (!issueIid) return { ok: false, status: 400, reason: 'missing_issue_iid' };
   const action = payload.object_attributes?.action ?? payload.action ?? '';
   return {

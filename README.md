@@ -72,7 +72,16 @@ bmad-glab 仓库自身由 BMAD v7 与 bmad-gh（GitHub Issues store）管理。�
 
 ## 验证边界
 
-本机没有真实 GitLab 项目或凭据。所有 GitLab 边界验证使用 fake glab、临时 Git 仓库、临时 BMAD 工单树与 API/CI 契约测试；文档和结果明确区分本地契约验证与真实 GitLab 在线验证。真实 GitLab 与真实 OpenCode v2 的在线 smoke 需要在具备对应服务/宿主的维护者环境中补做。
+默认 `npm test`、`npm run check`、`npm run test:host-compat` 与 GitHub Actions CI 保持离线：GitLab 边界使用 fake glab、临时 Git 仓库、临时 BMAD 工单树与 API/CI 契约测试，不需要真实凭据或网络。
+
+真实 GitLab 在线 smoke 通过显式环境变量启用：
+
+~~~bash
+BMAD_ONLINE_GITLAB=1 GITLAB_HOST=<host> BMAD_ONLINE_GITLAB_TOKEN_FILE=<0600-root-token-file> \
+  npm run test:online -- --output <report.json>
+~~~
+
+已在临时 GitLab CE 19.7.0（Free plan）上执行嵌套 namespace、issue-first store、跨项目 MR、合并证明、Sync/Content Sync、shell Runner/Pipeline 五态、受保护变量、PAT/CI_JOB_TOKEN 推送、schedule/trigger/webhook、Autopilot 守卫与真实 DeepSeek 隔离调用验证；完整项目/IID/命令/时间/限制见 `_bmad-output/gitlab-online-verification-result.md` 和 `_bmad-output/test-artifacts/online/`。CE Free 的 blocking issue links 与 CI_JOB_TOKEN 推送策略、不同 GitLab 版本或付费计划、以及完整长时 Codex consume 循环仍按结果文档明确标注边界；生产环境应按 `scripts/online/gitlab-smoke.mjs` 重跑。
 
 ## 文档
 

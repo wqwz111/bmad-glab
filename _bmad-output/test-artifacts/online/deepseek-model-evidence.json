@@ -1,0 +1,53 @@
+{
+  "issue": 12,
+  "successful_run": {
+    "run_started_at": "2027-01-01T23:21:34.080Z",
+    "run_finished_at": "2027-01-01T23:31:23.167Z",
+    "check": {
+      "name": "model-provider",
+      "status": "passed",
+      "provider": "deepseek",
+      "model": "deepseek-flash",
+      "duration_ms": 4733,
+      "issue_iid": 12,
+      "candidate": true,
+      "proposal": {
+        "kind": "bug",
+        "title": "[Bug] Unclassified online feedback for real model triage",
+        "evidence": "hash-present"
+      },
+      "writeback_ok": true,
+      "key_absent": true
+    }
+  },
+  "malformed_response_run": {
+    "run_started_at": "2027-01-01T23:37:10.484Z",
+    "run_finished_at": "2027-01-01T23:47:46.416Z",
+    "check": {
+      "name": "model-provider",
+      "status": "not_verified",
+      "reason": "real_model_call_failed",
+      "analyze_exit": 1,
+      "failures": [
+        {
+          "issue_iid": 12,
+          "failure_kind": "model_failed",
+          "message": "Unexpected non-whitespace character after JSON at position 17 (line 1 column 18)"
+        }
+      ],
+      "key_absent": true
+    }
+  },
+  "direct_provider_probe": {
+    "endpoint": "https://api.deepseek.com/responses",
+    "model": "deepseek-flash",
+    "http_status": 200,
+    "duration_ms": 1137,
+    "note": "Minimal probe used for provider feasibility before product-level triage test."
+  },
+  "isolation_failure_check": {
+    "name": "model-isolation-failure",
+    "status": "passed",
+    "exit": 2
+  }
+}
