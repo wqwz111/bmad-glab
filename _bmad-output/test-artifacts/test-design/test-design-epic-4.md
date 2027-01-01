@@ -36,7 +36,7 @@ Epic 4 proves that the GitLab product described in Epics 1–3 is installable, d
 | R-4-4 | Release check mutates repository or version declarations drift | 7 | P1 | `tests/bmad-glab/webhook-release.test.mjs`, read-only `scripts/release-check.mjs` |
 | R-4-5 | Dogfood tracking state diverges from implementation | 8 | P0 | GitHub milestones/issues plus `_bmad-output/initiative-bmad-glab` status/trace validation |
 | R-4-6 | Real GitLab behavior is overstated | 6 | P1 | Explicit NOT VERIFIED boundary in README, docs, result and final report |
-| R-4-7 | Clean CI runner lacks `uv` or TEA, shallow checkout hides TEA source history, or quality gates run out of order | 10 | P0 | `tests/bmad-glab/ci-workflow.test.mjs`; `setup-uv` before tests; `fetch-depth: 0`; host adapter, pinned TEA v4.10.3, pinned BMAD v7.2.1 and full release check |
+| R-4-7 | Clean CI runner lacks `uv` or TEA, shallow checkout hides TEA source history, TEA fixtures leak into Vitest discovery, or quality gates run out of order | 10 | P0 | `tests/bmad-glab/ci-workflow.test.mjs`; `setup-uv` before tests; `fetch-depth: 0`; host adapter, pinned TEA v4.10.3 moved outside workspace, pinned BMAD v7.2.1 and full release check |
 
 ## Test Approach
 

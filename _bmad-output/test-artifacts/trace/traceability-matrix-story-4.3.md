@@ -8,7 +8,7 @@ targetLabel: 'Story 4.3 — 全量验证、TEA/BMAD 门禁、独立评审与 Dog
 
 # Traceability Matrix & Gate Decision — Story 4.3
 
-**Source SHA:** fb1f8e8fb589117e9b617fd585195688cd98013e
+**Source SHA:** 40d0e7bc1d73e87998e9d1fd417e8cfbc14d85fa
 **Run:** story-4.3
 
 ## Requirement Coverage
