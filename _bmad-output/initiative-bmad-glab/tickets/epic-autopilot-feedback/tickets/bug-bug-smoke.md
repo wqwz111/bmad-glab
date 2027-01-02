@@ -9,7 +9,7 @@ hitl: false
 tracker_id: "26"
 remote: "https://github.com/wqwz111/bmad-glab/issues/26"
 assignee: "wqwz111"
-tracker_status: backlog
+tracker_status: in-progress
 origin: "planned_issue"
 admitted_at: "2027-01-02T00:14:51.000Z"
 admitted_from_hash: "sha256:e12637452970a1de20532a1ebf662211e794a846f5891cab5d876401ddadd489"
