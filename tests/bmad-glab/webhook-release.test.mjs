@@ -6,6 +6,7 @@ import { describe, expect, it } from 'vitest';
 import { runHostCompatGate } from '../../scripts/host-compat-gate.mjs';
 import { runOpenCodeV2Regression } from '../../scripts/opencode-v2-regression.mjs';
 import { runReleaseCheck } from '../../scripts/release-check.mjs';
+import { runTicketTraceCheck } from '../../scripts/ticket-trace-check.mjs';
 import {
   createRelayServer,
   triggerPipeline,
@@ -84,6 +85,64 @@ describe('host, packaging and release checks', () => {
     expect(teaGate).toContain('--story 5.1');
     expect(teaGate).toContain('--run-key story-5.1');
     expect(teaGate).not.toContain('--story 4.3');
+    expect(commands).toContain('node scripts/ticket-trace-check.mjs');
+  });
+
+  it('fails closed when requirement trace coverage or OKR mapping is dirty', async () => {
+    const clean = await runTicketTraceCheck({
+      runner: async () => ({
+        ok: true,
+        exit_code: 0,
+        stdout: JSON.stringify({
+          folder: 'initiative-demo',
+          clean: true,
+          declared_ids: ['CAP-1'],
+          declared_okrs: ['OKR-1'],
+          declared_invariants: ['INV-1'],
+          uncovered_ids: [],
+          dangling_covers: [],
+          covers_drift: [],
+          unmapped_okrs: [],
+          epics: [
+            {
+              folder: 'epic-demo',
+              clean: true,
+              uncovered_ids: [],
+              dangling_covers: [],
+              covers_drift: [],
+              unmapped_okrs: [],
+            },
+          ],
+        }),
+      }),
+    });
+    expect(clean).toMatchObject({ ok: true, status: 'passed', problems: [] });
+    const dirty = await runTicketTraceCheck({
+      runner: async () => ({
+        ok: true,
+        exit_code: 0,
+        stdout: JSON.stringify({
+          folder: 'initiative-demo',
+          clean: false,
+          uncovered_ids: ['E05-REQ-01'],
+          dangling_covers: ['CAP-X'],
+          covers_drift: [{ ref: '1.1' }],
+          unmapped_okrs: ['OKR-9'],
+          epics: [{ folder: 'epic-demo', clean: false, uncovered_ids: ['E01-REQ-01'] }],
+        }),
+      }),
+    });
+    expect(dirty).toMatchObject({ ok: false, status: 'failed' });
+    expect(dirty.problems).toEqual(
+      expect.arrayContaining([
+        'trace_not_clean',
+        'uncovered_ids_present',
+        'dangling_covers_present',
+        'covers_drift_present',
+        'unmapped_okrs_present',
+        'epic_trace_not_clean:epic-demo',
+      ]),
+    );
   });
 });
 

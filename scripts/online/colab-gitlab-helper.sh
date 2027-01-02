@@ -88,11 +88,11 @@ install_runner() {
         sleep 0.2
       fi
       if kill -0 "$old_pid" 2>/dev/null; then
-        echo "previous webhook tunnel is still running" >&2
+        echo "previous runner process is still running" >&2
         exit 1
       fi
     fi
-    rm -f /root/bmad-glab-webhook-tunnel.pid
+    rm -f "/root/gitlab-runner-${runner_name}.pid"
   fi
   nohup "$runner_bin" run --config "$config_file" --working-directory "$work_dir" >"$log_file" 2>&1 </dev/null &
   echo $! > "/root/gitlab-runner-${runner_name}.pid"
@@ -181,8 +181,20 @@ start_tunnel() {
     old_pid=$(cat /root/bmad-glab-webhook-tunnel.pid 2>/dev/null || true)
     if [[ -n "$old_pid" ]] && kill -0 "$old_pid" 2>/dev/null; then
       kill "$old_pid" 2>/dev/null || true
-      sleep 1
+      for _ in $(seq 1 50); do
+        kill -0 "$old_pid" 2>/dev/null || break
+        sleep 0.1
+      done
+      if kill -0 "$old_pid" 2>/dev/null; then
+        kill -9 "$old_pid" 2>/dev/null || true
+        sleep 0.2
+      fi
+      if kill -0 "$old_pid" 2>/dev/null; then
+        echo "previous webhook tunnel is still running" >&2
+        exit 1
+      fi
     fi
+    rm -f /root/bmad-glab-webhook-tunnel.pid
   fi
   : > "$log"
   nohup cloudflared tunnel --url "http://127.0.0.1:${port}" --no-autoupdate >"$log" 2>&1 </dev/null &

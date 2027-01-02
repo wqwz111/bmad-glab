@@ -53,6 +53,7 @@ const REQUIRED_CHECKS = [
       '_bmad-output/initiative-bmad-glab',
     ],
   ],
+  ['node scripts/ticket-trace-check.mjs', 'node', ['scripts/ticket-trace-check.mjs']],
   [
     'node skills/bmad-glab-story-context/scripts/validate-tea-gate.mjs --project-root . --story 5.1 --run-key story-5.1',
     'node',

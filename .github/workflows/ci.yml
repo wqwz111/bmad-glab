@@ -37,6 +37,7 @@ jobs:
         run: |
           uv run _bmad/scripts/resolve_config.py --project-root . --check
           uv run _bmad/method/scripts/tickets.py --project-root . status _bmad-output/initiative-bmad-glab
+          node scripts/ticket-trace-check.mjs
 
       # TEA gate reads BMAD_TEA_ROOT; pin the release this module is validated against.
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7

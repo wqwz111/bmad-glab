@@ -146,6 +146,18 @@ const SECRET_VALUE_PATTERNS = [
   [/\bsk-[A-Za-z0-9_-]{12,}\b/g, '[redacted-token]'],
   [/\b(Bearer|Basic)\s+[A-Za-z0-9._~+/=-]{8,}/gi, '$1 [redacted]'],
 ];
+const ANSI_ESCAPE_RE = new RegExp(`${String.fromCharCode(27)}\\[[0-?]*[ -/]*[@-~]`, 'g');
+
+function stripTerminalControls(value) {
+  let output = '';
+  for (const char of String(value ?? '')) {
+    const code = char.codePointAt(0);
+    if (code === 9 || code === 10 || code === 13 || (code >= 32 && code !== 127)) {
+      output += char;
+    }
+  }
+  return output;
+}
 
 function secretRegex(value) {
   return new RegExp(String(value).replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'g');
@@ -249,6 +261,37 @@ function sanitizeText(ctx, text, limit = 800) {
   }
   output = output.replace(/\s+/g, ' ').trim();
   return output.length > limit ? `${output.slice(0, limit)}...` : output;
+}
+
+function sanitizeLogText(ctx, text, limit = 64_000) {
+  let output = String(text ?? '')
+    .replace(ANSI_ESCAPE_RE, '')
+    .replace(/\r/g, '');
+  for (const secret of ctx.secrets) {
+    if (secret) output = output.replace(secretRegex(secret), '[redacted]');
+  }
+  for (const [pattern, replacement] of SECRET_VALUE_PATTERNS) {
+    output = output.replace(pattern, replacement);
+  }
+  output = stripTerminalControls(output);
+  return output.length > limit ? `${output.slice(0, limit)}...` : output;
+}
+
+export function jobOutputValue(log, marker) {
+  const clean = String(log ?? '')
+    .replace(ANSI_ESCAPE_RE, '')
+    .replace(/\r/g, '');
+  const escapedMarker = String(marker).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  const pattern = new RegExp(`^${escapedMarker}=(.*)$`);
+  for (const rawLine of clean.split('\n')) {
+    const line = rawLine.trim();
+    if (!line) continue;
+    const body = line.replace(/^\S+\s+\S+\s+/, '').trim();
+    if (!body || body.startsWith('$ ') || body.startsWith('> ')) continue;
+    const match = body.match(pattern);
+    if (match) return match[1].trim();
+  }
+  return null;
 }
 
 export function runCommand(
@@ -980,7 +1023,7 @@ async function jobLog(ctx, project, jobId) {
     tokenKind: 'code',
     raw: true,
   });
-  return sanitizeText(ctx, logs, 4000);
+  return sanitizeLogText(ctx, logs);
 }
 
 async function runPipelineStateChecks(ctx, report) {
@@ -988,8 +1031,8 @@ async function runPipelineStateChecks(ctx, report) {
   const mainJobs = await listPipelineJobs(ctx.codeProject, mainPipeline.id, { env: ctx.codeEnv });
   const mainSuccess = mainJobs.find((job) => job.name === 'smoke:success');
   const mainLog = mainSuccess ? await jobLog(ctx, ctx.codeProject, mainSuccess.id) : '';
-  const protectedPresent = mainLog.includes('PROTECTED_VAR_PRESENT=yes');
-  const publicPresent = mainLog.includes('PUBLIC_VAR_PRESENT=yes');
+  const protectedPresent = jobOutputValue(mainLog, 'PROTECTED_VAR_PRESENT') === 'yes';
+  const publicPresent = jobOutputValue(mainLog, 'PUBLIC_VAR_PRESENT') === 'yes';
   recordCheck(
     report,
     'pipeline-main-green',
@@ -1019,15 +1062,20 @@ async function runPipelineStateChecks(ctx, report) {
   const varsJobs = await listPipelineJobs(ctx.codeProject, varsPipeline.id, { env: ctx.codeEnv });
   const varsJob = varsJobs.find((job) => job.name === 'smoke:unprotected-vars');
   const varsLog = varsJob ? await jobLog(ctx, ctx.codeProject, varsJob.id) : '';
+  const unprotectedProtectedValue = jobOutputValue(
+    varsLog,
+    'UNPROTECTED_BRANCH_PROTECTED_VAR_PRESENT',
+  );
+  const unprotectedPublicValue = jobOutputValue(varsLog, 'UNPROTECTED_BRANCH_PUBLIC_VAR_PRESENT');
   const unprotectedVarsPassed =
     varsPipeline.status === 'success' &&
-    varsLog.includes('UNPROTECTED_BRANCH_PROTECTED_VAR_PRESENT=no') &&
-    varsLog.includes('UNPROTECTED_BRANCH_PUBLIC_VAR_PRESENT=yes');
+    unprotectedProtectedValue === 'no' &&
+    unprotectedPublicValue === 'yes';
   recordCheck(report, 'pipeline-protected-variables', unprotectedVarsPassed ? 'passed' : 'failed', {
     pipeline_id: varsPipeline.id,
     pipeline_status: varsPipeline.status,
-    protected_var_present: varsLog.includes('UNPROTECTED_BRANCH_PROTECTED_VAR_PRESENT=yes'),
-    public_var_present: varsLog.includes('UNPROTECTED_BRANCH_PUBLIC_VAR_PRESENT=yes'),
+    protected_var_present: unprotectedProtectedValue === 'yes',
+    public_var_present: unprotectedPublicValue === 'yes',
   });
   await runGit(ctx, ['checkout', 'main'], { token: ctx.tokens.code });
   return { mainPipeline, varsPipeline, vars: varsSha };
@@ -1477,7 +1525,7 @@ async function runMrAndSyncChecks(ctx, report) {
   const patJobs = await listPipelineJobs(ctx.codeProject, patPipeline.id, { env: ctx.codeEnv });
   const patJob = patJobs.find((job) => job.name === 'smoke:pat-push') ?? patJobs[0];
   const patLog = patJob ? await jobLog(ctx, ctx.codeProject, patJob.id) : '';
-  const patTokenLength = Number(patLog.match(/SMOKE_PUSH_TOKEN_LEN=(\d+)/)?.[1] ?? -1);
+  const patTokenLength = Number(jobOutputValue(patLog, 'SMOKE_PUSH_TOKEN_LEN') ?? -1);
   recordCheck(
     report,
     'runner-project-access-token-push',
@@ -1508,8 +1556,9 @@ async function runMrAndSyncChecks(ctx, report) {
   const jobJobs = await listPipelineJobs(ctx.codeProject, jobPipeline.id, { env: ctx.codeEnv });
   const jobProbe = jobJobs.find((job) => job.name === 'smoke:job-token-push') ?? jobJobs[0];
   const jobProbeLog = jobProbe ? await jobLog(ctx, ctx.codeProject, jobProbe.id) : '';
-  const acceptedMarker = jobProbeLog.includes('CI_JOB_TOKEN_PUSH=accepted');
-  const rejectedMarker = jobProbeLog.includes('CI_JOB_TOKEN_PUSH=rejected');
+  const jobProbeValue = jobOutputValue(jobProbeLog, 'CI_JOB_TOKEN_PUSH');
+  const acceptedMarker = jobProbeValue === 'accepted';
+  const rejectedMarker = jobProbeValue === 'rejected';
   if (acceptedMarker && jobBranch.ok) {
     recordCheck(report, 'runner-ci-job-token-push', 'passed', {
       pipeline_id: jobPipeline.id,
@@ -2493,9 +2542,9 @@ async function runWebhookRelayChecks(ctx, report) {
     });
     const webhookJob = webhookJobs.find((job) => job.name === 'smoke:success') ?? webhookJobs[0];
     const webhookLog = webhookJob ? await jobLog(ctx, ctx.codeProject, webhookJob.id) : '';
+    const webhookIidValue = jobOutputValue(webhookLog, 'EVENT_ISSUE_IID');
     const webhookMatched =
-      webhookPipeline.status === 'success' &&
-      webhookLog.includes(`EVENT_ISSUE_IID=${ctx.issues.webhook.iid}`);
+      webhookPipeline.status === 'success' && webhookIidValue === String(ctx.issues.webhook.iid);
     recordCheck(report, 'webhook-relay', webhookMatched ? 'passed' : 'failed', {
       hook_id: hook.id,
       tunnel_url: url,

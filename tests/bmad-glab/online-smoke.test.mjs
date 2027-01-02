@@ -258,6 +258,21 @@ describe('online GitLab smoke contract', () => {
     expect(present.stdout).not.toContain('secret-value-must-not-appear');
   });
 
+  it('extracts GitLab job output markers without matching echoed shell commands', async () => {
+    const { jobOutputValue } = await import(SCRIPT_URL);
+    const log = [
+      `\x1b[32;1m2027-01-02T01:05:27.927068Z 01O $ if [ -n "\${SMOKE_PROTECTED_VAR:-}" ]; then echo "UNPROTECTED_BRANCH_PROTECTED_VAR_PRESENT=yes"; else echo "UNPROTECTED_BRANCH_PROTECTED_VAR_PRESENT=no"; fi\x1b[0;m`,
+      '2027-01-02T01:05:27.927068Z 01O UNPROTECTED_BRANCH_PROTECTED_VAR_PRESENT=no',
+      '\x1b[32;1m2027-01-02T01:07:37.000000Z 01O $ if git push origin HEAD; then echo "CI_JOB_TOKEN_PUSH=accepted"; else echo "CI_JOB_TOKEN_PUSH=rejected"; fi\x1b[0;m',
+      '2027-01-02T01:07:37.912505Z 01O CI_JOB_TOKEN_PUSH=rejected',
+      '2027-01-02T01:07:25.283262Z 01O SMOKE_PUSH_TOKEN_LEN=53',
+    ].join('\n');
+    expect(jobOutputValue(log, 'UNPROTECTED_BRANCH_PROTECTED_VAR_PRESENT')).toBe('no');
+    expect(jobOutputValue(log, 'CI_JOB_TOKEN_PUSH')).toBe('rejected');
+    expect(jobOutputValue(log, 'SMOKE_PUSH_TOKEN_LEN')).toBe('53');
+    expect(jobOutputValue(log, 'MISSING_MARKER')).toBeNull();
+  });
+
   it('classifies unsupported blocking links and selects terminal webhook pipelines fail-closed', async () => {
     const { isUnsupportedBlockingLinkResponse, selectLatestWebhookPipeline } = await import(
       SCRIPT_URL

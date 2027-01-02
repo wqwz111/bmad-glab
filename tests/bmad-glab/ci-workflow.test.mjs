@@ -121,6 +121,13 @@ describe('GitHub Actions CI workflow', () => {
       ),
       'ticket tree validation must run in CI',
     ).toBeGreaterThanOrEqual(0);
+    const ticketStep =
+      steps[
+        runStep(
+          'uv run _bmad/method/scripts/tickets.py --project-root . status _bmad-output/initiative-bmad-glab',
+        )
+      ];
+    expect(ticketStep.run).toContain('node scripts/ticket-trace-check.mjs');
   });
 
   it('validates the module and every skill with pinned BMAD v7.2.1', () => {

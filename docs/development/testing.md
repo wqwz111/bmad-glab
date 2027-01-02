@@ -35,8 +35,11 @@ GitHub Actions 在干净的 `ubuntu-latest` checkout 上运行。CI 保留完整
 BMAD_ONLINE_GITLAB=1 \
 GITLAB_HOST=<gitlab-host> \
 BMAD_ONLINE_GITLAB_TOKEN_FILE=<0600-root-token-file> \
+BMAD_ONLINE_COLAB_SESSION=<colab-session> \
 node scripts/online/gitlab-smoke.mjs --output <report.json>
 ~~~
+
+若目标 GitLab 已有可用的共享 Runner，可省略 `BMAD_ONLINE_COLAB_SESSION`；省略时脚本跳过 Colab shell Runner 安装，Pipeline 五态检查要求目标实例已有合适 Runner。需要由脚本在临时 Colab 环境安装 Runner 时，同时设置 Colab session（必要时设置 `BMAD_ONLINE_COLAB_BIN` 与 `GOOGLE_APPLICATION_CREDENTIALS`）。
 
 - `scripts/online/gitlab-smoke.mjs` 默认关闭；未设置 `BMAD_ONLINE_GITLAB=1` 时返回 `status=disabled`，不访问网络。
 - 脚本使用标准 `glab api` / GitLab REST API v4、仓库外临时目录、0600 凭据文件和统一脱敏；不写入或打印任何 token。

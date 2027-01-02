@@ -78,8 +78,11 @@ bmad-glab 仓库自身由 BMAD v7 与 bmad-gh（GitHub Issues store）管理。�
 
 ~~~bash
 BMAD_ONLINE_GITLAB=1 GITLAB_HOST=<host> BMAD_ONLINE_GITLAB_TOKEN_FILE=<0600-root-token-file> \
+  BMAD_ONLINE_COLAB_SESSION=<colab-session> \
   npm run test:online -- --output <report.json>
 ~~~
+
+若目标 GitLab 已有可用的共享 Runner，可省略 `BMAD_ONLINE_COLAB_SESSION`；省略时脚本跳过 Colab shell Runner 安装，Pipeline 检查要求目标实例已有合适 Runner。需要由脚本在临时 Colab 环境安装 Runner 时，同时设置 Colab session（必要时设置 `BMAD_ONLINE_COLAB_BIN` 与 `GOOGLE_APPLICATION_CREDENTIALS`）。
 
 已在临时 GitLab CE 19.7.0（Free plan）上执行嵌套 namespace、issue-first store、跨项目 MR、合并证明、Sync/Content Sync、shell Runner/Pipeline 五态、受保护变量、PAT/CI_JOB_TOKEN 推送、schedule/trigger/webhook、Autopilot 守卫与真实 DeepSeek 隔离调用验证；完整项目/IID/命令/时间/限制见 `_bmad-output/gitlab-online-verification-result.md` 和 `_bmad-output/test-artifacts/online/`。CE Free 的 blocking issue links 与 CI_JOB_TOKEN 推送策略、不同 GitLab 版本或付费计划、以及完整长时 Codex consume 循环仍按结果文档明确标注边界；生产环境应按 `scripts/online/gitlab-smoke.mjs` 重跑。
 
