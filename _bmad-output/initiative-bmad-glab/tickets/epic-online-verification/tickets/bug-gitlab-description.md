@@ -15,10 +15,6 @@ admitted_from_hash: "sha256:e6e52c6a82dbb08004a3335323d85e67c4d97f59e137e0c25be6
 issue_repo: "wqwz111/bmad-glab"
 assignee: "wqwz111"
 tracker_status: in-progress
-tracker_id: "23"
-remote: "https://github.com/wqwz111/bmad-glab/issues/23"
-assignee: "wqwz111"
-tracker_status: in-progress
 ---
 
 # 修复真实 GitLab 内容同步对 description 尾随换行的规范化不一致

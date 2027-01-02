@@ -22,6 +22,16 @@ references = ["docs/development/testing.md", "_bmad-output/gitlab-online-verific
 refine = true
 
 [[entry]]
+id = 5
+type = "bug"
+title = "修复在线 smoke 报告聚合覆盖检查状态导致证据失真"
+description = "recordCheck/recordLimitation 将详情放在规范字段之后，导致 Runner/Pipeline/Sync 详情覆盖检查 status；报告汇总也未对未知状态 fail-closed。"
+verify = "新增 RED→GREEN 状态不可覆盖与未知状态 fail-closed 测试；重新执行真实 GitLab 在线 smoke 并核对最终报告状态。"
+risk = "high"
+references = ["_bmad-output/test-artifacts/online/gitlab-smoke-report.json"]
+refine = true
+
+[[entry]]
 id = 3
 type = "bug"
 title = "修复 GitLab issue webhook 事件缺少 issue.iid 时 relay 误拒"
