@@ -20,6 +20,17 @@ read_secret() {
   tr -d '\r\n' < "$file"
 }
 
+RUNNER_TOKEN_FILE=""
+RELAY_SECRET_FILE=""
+RELAY_TRIGGER_FILE=""
+
+cleanup_secret_files() {
+  [[ -z "${RUNNER_TOKEN_FILE:-}" ]] || rm -f "$RUNNER_TOKEN_FILE"
+  [[ -z "${RELAY_SECRET_FILE:-}" ]] || rm -f "$RELAY_SECRET_FILE"
+  [[ -z "${RELAY_TRIGGER_FILE:-}" ]] || rm -f "$RELAY_TRIGGER_FILE"
+}
+trap cleanup_secret_files EXIT
+
 install_runner() {
   local token_file=$1
   local runner_name=$2
@@ -29,11 +40,7 @@ install_runner() {
   local config_dir="/root/.gitlab-runner-${runner_name}"
   local config_file="${config_dir}/config.toml"
   local log_file="/root/gitlab-runner-${runner_name}.log"
-
-  cleanup_token() {
-    rm -f "$token_file"
-  }
-  trap cleanup_token EXIT
+  RUNNER_TOKEN_FILE="$token_file"
 
   if [[ ! -x "$runner_bin" ]]; then
     if [[ -x /opt/gitlab/embedded/bin/gitlab-runner ]]; then
@@ -65,6 +72,7 @@ install_runner() {
     --config "$config_file" >/dev/null
   unset runner_token
   rm -f "$token_file"
+  RUNNER_TOKEN_FILE=""
 
   if [[ -f "/root/gitlab-runner-${runner_name}.pid" ]]; then
     local old_pid
@@ -102,15 +110,14 @@ start_relay() {
   local port=$7
   local relay_js=$8
 
-  cleanup_relay_secrets() {
-    rm -f "$secret_file" "$trigger_file"
-  }
-  trap cleanup_relay_secrets EXIT
-
   local relay_secret trigger_token
+  RELAY_SECRET_FILE="$secret_file"
+  RELAY_TRIGGER_FILE="$trigger_file"
   relay_secret=$(read_secret "$secret_file")
   trigger_token=$(read_secret "$trigger_file")
   rm -f "$secret_file" "$trigger_file"
+  RELAY_SECRET_FILE=""
+  RELAY_TRIGGER_FILE=""
 
   if [[ -f /root/bmad-glab-relay.pid ]]; then
     local old_pid
