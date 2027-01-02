@@ -14,7 +14,7 @@ admitted_at: "2027-01-01T23:34:48.734Z"
 admitted_from_hash: "sha256:30a835e4c21b3b3d5e0a5c63c947f078bb91e8faa6f593fea71005cd02ffe847"
 issue_repo: "wqwz111/bmad-glab"
 assignee: "wqwz111"
-tracker_status: in-progress
+tracker_status: done
 ---
 
 # 修复 GitLab Runner 注入 insteadOf/extraHeader 时 CI PAT 推送被 CI_JOB_TOKEN 覆盖
