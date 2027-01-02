@@ -237,6 +237,27 @@ describe('online GitLab smoke contract', () => {
     expect(result.stdout.match(/COLAB_MARKER/g)?.length).toBe(2);
   });
 
+  it('builds variable-presence probes that never echo variable values', async () => {
+    const { renderPresenceProbe } = await import(SCRIPT_URL);
+    const command = renderPresenceProbe('SMOKE_PROBE_VAR', 'PROBE_PRESENT');
+    const unset = spawnSync('sh', ['-c', command], {
+      env: { PATH: process.env.PATH },
+      encoding: 'utf8',
+    });
+    expect(unset.stdout.trim()).toBe('PROBE_PRESENT=no');
+    const empty = spawnSync('sh', ['-c', command], {
+      env: { PATH: process.env.PATH, SMOKE_PROBE_VAR: '' },
+      encoding: 'utf8',
+    });
+    expect(empty.stdout.trim()).toBe('PROBE_PRESENT=no');
+    const present = spawnSync('sh', ['-c', command], {
+      env: { PATH: process.env.PATH, SMOKE_PROBE_VAR: 'secret-value-must-not-appear' },
+      encoding: 'utf8',
+    });
+    expect(present.stdout.trim()).toBe('PROBE_PRESENT=yes');
+    expect(present.stdout).not.toContain('secret-value-must-not-appear');
+  });
+
   it('classifies unsupported blocking links and selects terminal webhook pipelines fail-closed', async () => {
     const { isUnsupportedBlockingLinkResponse, selectLatestWebhookPipeline } = await import(
       SCRIPT_URL
