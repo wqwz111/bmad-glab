@@ -15,7 +15,7 @@ admitted_at: "2027-01-01T22:25:50.730Z"
 admitted_from_hash: "sha256:a57c59dcfc7464c0d8f2316f8107b6c92f509d89ffdae5c29f544a977598e748"
 issue_repo: "wqwz111/bmad-glab"
 assignee: "wqwz111"
-tracker_status: in-progress
+tracker_status: done
 ---
 
 # 真实 GitLab 在线验证、可复用 smoke 与 v0.1.0 遗留项收口
