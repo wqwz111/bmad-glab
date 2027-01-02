@@ -71,8 +71,20 @@ install_runner() {
     old_pid=$(cat "/root/gitlab-runner-${runner_name}.pid" 2>/dev/null || true)
     if [[ -n "$old_pid" ]] && kill -0 "$old_pid" 2>/dev/null; then
       kill "$old_pid" 2>/dev/null || true
-      sleep 1
+      for _ in $(seq 1 50); do
+        kill -0 "$old_pid" 2>/dev/null || break
+        sleep 0.1
+      done
+      if kill -0 "$old_pid" 2>/dev/null; then
+        kill -9 "$old_pid" 2>/dev/null || true
+        sleep 0.2
+      fi
+      if kill -0 "$old_pid" 2>/dev/null; then
+        echo "previous webhook tunnel is still running" >&2
+        exit 1
+      fi
     fi
+    rm -f /root/bmad-glab-webhook-tunnel.pid
   fi
   nohup "$runner_bin" run --config "$config_file" --working-directory "$work_dir" >"$log_file" 2>&1 </dev/null &
   echo $! > "/root/gitlab-runner-${runner_name}.pid"
@@ -105,8 +117,20 @@ start_relay() {
     old_pid=$(cat /root/bmad-glab-relay.pid 2>/dev/null || true)
     if [[ -n "$old_pid" ]] && kill -0 "$old_pid" 2>/dev/null; then
       kill "$old_pid" 2>/dev/null || true
-      sleep 1
+      for _ in $(seq 1 50); do
+        kill -0 "$old_pid" 2>/dev/null || break
+        sleep 0.1
+      done
+      if kill -0 "$old_pid" 2>/dev/null; then
+        kill -9 "$old_pid" 2>/dev/null || true
+        sleep 0.2
+      fi
+      if kill -0 "$old_pid" 2>/dev/null; then
+        echo "previous relay process is still running" >&2
+        exit 1
+      fi
     fi
+    rm -f /root/bmad-glab-relay.pid
   fi
 
   nohup env \
@@ -122,9 +146,17 @@ start_relay() {
   echo $! > /root/bmad-glab-relay.pid
   unset relay_secret trigger_token
 
+  local relay_pid
+  relay_pid=$(cat /root/bmad-glab-relay.pid)
+  sleep 0.5
   for _ in $(seq 1 30); do
+    if ! kill -0 "$relay_pid" 2>/dev/null; then
+      echo "relay exited during startup" >&2
+      tail -50 /root/bmad-glab-relay.log >&2 || true
+      exit 1
+    fi
     if node -e "fetch('http://127.0.0.1:${port}/').then(r=>process.exit(r.status===405?0:1)).catch(()=>process.exit(1))" 2>/dev/null; then
-      echo "RELAY_PID=$(cat /root/bmad-glab-relay.pid)"
+      echo "RELAY_PID=${relay_pid}"
       return 0
     fi
     sleep 1
@@ -149,7 +181,14 @@ start_tunnel() {
   nohup cloudflared tunnel --url "http://127.0.0.1:${port}" --no-autoupdate >"$log" 2>&1 </dev/null &
   echo $! > /root/bmad-glab-webhook-tunnel.pid
   local url=""
+  local tunnel_pid
+  tunnel_pid=$(cat /root/bmad-glab-webhook-tunnel.pid)
   for _ in $(seq 1 60); do
+    if ! kill -0 "$tunnel_pid" 2>/dev/null; then
+      echo "webhook tunnel exited during startup" >&2
+      tail -50 "$log" >&2 || true
+      exit 1
+    fi
     url=$(grep -Eo 'https://[a-z0-9-]+\.trycloudflare\.com' "$log" | head -1 || true)
     [[ -n "$url" ]] && break
     sleep 1
@@ -166,17 +205,44 @@ start_tunnel() {
 stop_relay() {
   local relay_pid_file=$1
   local tunnel_pid_file=$2
-  for file in "$relay_pid_file" "$tunnel_pid_file"; do
-    if [[ -f "$file" ]]; then
-      local pid
-      pid=$(cat "$file" 2>/dev/null || true)
-      if [[ -n "$pid" ]] && kill -0 "$pid" 2>/dev/null; then
-        kill "$pid" 2>/dev/null || true
-      fi
-      rm -f "$file"
+
+  stop_pid_file() {
+    local file=$1
+    local label=$2
+    if [[ ! -f "$file" ]]; then
+      echo "${label}_STOPPED=true"
+      return 0
     fi
-  done
-  echo "RELAY_STOPPED=true"
+    local pid
+    pid=$(cat "$file" 2>/dev/null || true)
+    if [[ -z "$pid" ]] || ! kill -0 "$pid" 2>/dev/null; then
+      rm -f "$file"
+      echo "${label}_STOPPED=true"
+      return 0
+    fi
+    kill "$pid" 2>/dev/null || true
+    for _ in $(seq 1 50); do
+      if ! kill -0 "$pid" 2>/dev/null; then
+        rm -f "$file"
+        echo "${label}_STOPPED=true"
+        return 0
+      fi
+      sleep 0.1
+    done
+    kill -9 "$pid" 2>/dev/null || true
+    sleep 0.2
+    if kill -0 "$pid" 2>/dev/null; then
+      echo "${label}_STOPPED=false"
+      return 1
+    fi
+    rm -f "$file"
+    echo "${label}_STOPPED=true"
+    return 0
+  }
+
+  stop_pid_file "$relay_pid_file" RELAY || true
+  stop_pid_file "$tunnel_pid_file" TUNNEL || true
+  return 0
 }
 
 command=${1:-}

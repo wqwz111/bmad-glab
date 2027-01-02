@@ -196,7 +196,7 @@ describe('Story Sync Content', () => {
     const statePath = path.join(fixture.root, '_bmad-output/.bmad-glab/content-state.json');
     mkdirSync(path.dirname(statePath), { recursive: true });
     const state = {
-      version: 1,
+      version: 2,
       issues: {
         'gitlab.example.com/platform/issue-tracker#42': {
           title_sha256: sha256(issue.title),
@@ -380,5 +380,40 @@ describe('Story Sync Content', () => {
     ]);
     expect(conflict.status, conflict.stderr || conflict.stdout).toBe(0);
     expect(JSON.parse(conflict.stdout).items[0].reason).toBe('remote_edited');
+  });
+
+  it('re-baselines legacy version-1 content state after hash normalization changes', () => {
+    const fixture = createTempProject();
+    const state = fixture.glab.readState();
+    const issue = state.projects['gitlab.example.com/platform/issue-tracker'].issues['42'];
+    const local = localBody(fixture);
+    issue.title = local.title;
+    issue.description = String(local.body).replace(/\r\n?/g, '\n').trimEnd();
+    fixture.glab.writeState(state);
+    const statePath = path.join(fixture.root, '_bmad-output/.bmad-glab/content-state.json');
+    mkdirSync(path.dirname(statePath), { recursive: true });
+    writeFileSync(
+      statePath,
+      JSON.stringify({
+        version: 1,
+        issues: {
+          'gitlab.example.com/platform/issue-tracker#42': {
+            title_sha256: 'legacy-title-hash',
+            remote_sha256: 'legacy-remote-hash',
+            local_sha256: 'legacy-local-hash',
+            updated_at: '2027-01-01T00:00:00Z',
+          },
+        },
+      }),
+    );
+    const result = run(CONTENT_SCRIPT, fixture, [
+      '--project-root',
+      fixture.root,
+      '--state-file',
+      statePath,
+    ]);
+    expect(result.status, result.stderr || result.stdout).toBe(0);
+    expect(JSON.parse(result.stdout).items[0].status).toBe('noop');
+    expect(JSON.parse(readFileSync(statePath, 'utf8')).version).toBe(2);
   });
 });

@@ -46,6 +46,8 @@ function sha256(value) {
   return createHash('sha256').update(String(value)).digest('hex');
 }
 
+const CONTENT_STATE_VERSION = 2;
+
 function normalizeContentBody(value) {
   // GitLab normalizes line endings and strips trailing whitespace from descriptions.
   return String(value ?? '')
@@ -73,10 +75,13 @@ async function ticketsJson(projectRoot, args) {
 }
 
 function readState(filePath) {
-  if (!existsSync(filePath)) return { version: 1, issues: {} };
+  if (!existsSync(filePath)) return { version: CONTENT_STATE_VERSION, issues: {} };
   try {
     const parsed = JSON.parse(readFileSync(filePath, 'utf8'));
-    return parsed?.issues ? parsed : { version: 1, issues: {} };
+    if (parsed?.version !== CONTENT_STATE_VERSION || !parsed.issues) {
+      return { version: CONTENT_STATE_VERSION, issues: {} };
+    }
+    return parsed;
   } catch {
     throw new CliError('content sync state file is not valid JSON', {
       code: 'state_invalid',

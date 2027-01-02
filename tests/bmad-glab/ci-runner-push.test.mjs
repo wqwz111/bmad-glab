@@ -1,5 +1,13 @@
-import { spawnSync } from 'node:child_process';
-import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
+import { spawn, spawnSync } from 'node:child_process';
+import {
+  chmodSync,
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  writeFileSync,
+} from 'node:fs';
+import { createServer } from 'node:http';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { describe, expect, it } from 'vitest';
@@ -160,5 +168,76 @@ describe('GitLab Runner injected URL rewrite and job-token header', () => {
     expect(git(fixture.root, 'rev-parse', 'HEAD')).toBe(
       git(fixture.bare, 'rev-parse', 'refs/heads/main'),
     );
+  });
+
+  it('clears Runner extraHeader and credential helper on real HTTP auth requests', async () => {
+    const fixture = createTempProject();
+    const extConf = path.join(fixture.root, '.git', 'runner-ext.conf');
+    writeFileSync(extConf, '[http]\n\textraHeader = Job-Token: runner-job-token\n');
+    const helperMarker = path.join(fixture.root, 'credential-helper-called');
+    const helper = path.join(fixture.root, 'credential-helper.sh');
+    writeFileSync(helper, `#!/bin/sh\nprintf 'called\\n' >> '${helperMarker}'\nexit 0\n`, {
+      mode: 0o700,
+    });
+    chmodSync(helper, 0o700);
+    git(fixture.root, 'config', '--local', 'include.path', extConf);
+    git(fixture.root, 'config', '--local', 'credential.helper', helper);
+
+    const requests = [];
+    const server = createServer((request, response) => {
+      requests.push({ url: request.url, headers: request.headers });
+      response.writeHead(401, { 'www-authenticate': 'Basic realm="bmad-test"' });
+      response.end('denied');
+    });
+    await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+    const port = server.address().port;
+    try {
+      const ticket = path.join(
+        fixture.root,
+        '_bmad-output/initiative-demo/tickets/epic-demo/tickets/story-demo.md',
+      );
+      writeFileSync(ticket, `${readFileSync(ticket, 'utf8')}\n- http probe\n`);
+      const reportDir = mkdtempSync(path.join(tmpdir(), 'bmad-http-sync-report-'));
+      const reportFile = path.join(reportDir, 'sync.json');
+      writeFileSync(
+        reportFile,
+        JSON.stringify({ ok: true, changed_files: [path.relative(fixture.root, ticket)] }),
+      );
+      const child = spawn('bash', [COMMIT_SYNC, fixture.root, reportFile], {
+        cwd: fixture.root,
+        env: {
+          ...process.env,
+          PATH: process.env.PATH,
+          BMAD_GLAB_SYNC_TOKEN: 'sync-token',
+          CI_SERVER_HOST: `127.0.0.1:${port}`,
+          CI_SERVER_URL: `http://127.0.0.1:${port}`,
+          CI_PROJECT_PATH: 'platform/issue-tracker',
+          CI_COMMIT_BRANCH: 'main',
+        },
+        stdio: ['ignore', 'pipe', 'pipe'],
+      });
+      let stdout = '';
+      let stderr = '';
+      child.stdout.on('data', (chunk) => {
+        stdout += chunk.toString();
+      });
+      child.stderr.on('data', (chunk) => {
+        stderr += chunk.toString();
+      });
+      const status = await new Promise((resolve) => child.once('close', resolve));
+      expect(status).not.toBe(0);
+      expect(`${stdout}${stderr}`).not.toContain('sync-token');
+      expect(requests.length).toBeGreaterThan(0);
+      expect(requests.every((request) => request.headers['job-token'] === undefined)).toBe(true);
+      const credentials = requests
+        .map((request) => request.headers.authorization)
+        .filter(Boolean)
+        .map((header) => Buffer.from(header.replace(/^Basic\s+/i, ''), 'base64').toString());
+      expect(credentials).toContain('oauth2:sync-token');
+      expect(existsSync(helperMarker)).toBe(false);
+    } finally {
+      server.closeAllConnections?.();
+      await new Promise((resolve) => server.close(resolve));
+    }
   });
 });

@@ -90,13 +90,43 @@ export function resolveDefaultBranch(projectInfo) {
 }
 
 export function summarizeReportStatus(report) {
+  const checks = report?.checks ?? [];
   const allowed = new Set(['passed', 'not_verified']);
-  const failed = (report?.checks ?? []).some((item) => !allowed.has(item.status));
+  const failed = checks.length === 0 || checks.some((item) => !allowed.has(item.status));
   if (failed) return { ok: false, status: 'failed' };
   return {
     ok: true,
     status: (report?.limitations ?? []).length > 0 ? 'passed_with_limitations' : 'passed',
   };
+}
+
+export function buildColabExecCode(shellCommand) {
+  return [
+    'import subprocess, sys',
+    `proc = subprocess.run(["bash", "-lc", ${JSON.stringify(shellCommand)}], text=True, capture_output=True)`,
+    'sys.stdout.write(proc.stdout)',
+    'sys.stderr.write(proc.stderr)',
+    'sys.exit(proc.returncode)',
+    '',
+  ].join('\n');
+}
+
+export function isUnsupportedBlockingLinkResponse(detail) {
+  if (Number(detail?.status) !== 400) return false;
+  const text = [detail?.message, detail?.body?.error, detail?.body?.message]
+    .filter(Boolean)
+    .join(' ')
+    .toLowerCase();
+  return (
+    text.includes('link_type does not have a valid value') ||
+    (text.includes('link_type') && /(?:invalid|not valid|unsupported)/.test(text))
+  );
+}
+
+export function selectLatestWebhookPipeline(pipelines, previousId) {
+  return (pipelines ?? [])
+    .filter((item) => item?.source === 'trigger' && Number(item.id) > Number(previousId ?? 0))
+    .sort((left, right) => Number(right.id) - Number(left.id))[0];
 }
 
 const SECRET_KEY_RE = /(?:token|secret|password|passwd|authorization|api[_-]?key)$/i;
@@ -214,13 +244,18 @@ function sanitizeText(ctx, text, limit = 800) {
   return output.length > limit ? `${output.slice(0, limit)}...` : output;
 }
 
-function runCommand(command, args, { cwd = REPO_ROOT, env = process.env, input, timeoutMs } = {}) {
+export function runCommand(
+  command,
+  args,
+  { cwd = REPO_ROOT, env = process.env, input, timeoutMs } = {},
+) {
   return new Promise((resolve) => {
     const started = Date.now();
     const child = spawn(command, args, {
       cwd,
       env,
       stdio: ['pipe', 'pipe', 'pipe'],
+      detached: process.platform !== 'win32',
     });
     let stdout = '';
     let stderr = '';
@@ -233,7 +268,16 @@ function runCommand(command, args, { cwd = REPO_ROOT, env = process.env, input, 
       resolve({ ...result, duration_ms: Date.now() - started });
     };
     const timer = setTimeout(() => {
-      child.kill('SIGKILL');
+      let killedGroup = false;
+      if (child.pid && process.platform !== 'win32') {
+        try {
+          process.kill(-child.pid, 'SIGKILL');
+          killedGroup = true;
+        } catch {
+          // Fall back to the direct child when the group has already exited.
+        }
+      }
+      if (!killedGroup) child.kill('SIGKILL');
       finish({ status: 124, signal: 'SIGKILL', stdout, stderr, timedOut: true });
     }, timeoutMs ?? 120_000);
     child.stdout.on('data', (chunk) => {
@@ -307,6 +351,40 @@ async function glabApiAttempt(ctx, token, endpoint, options = {}) {
   } catch (error) {
     return { ok: false, status: error.httpStatus ?? 0, message: sanitizeText(ctx, error.message) };
   }
+}
+
+async function glabApiDetailedAttempt(ctx, token, endpoint, { method = 'GET', data } = {}) {
+  const normalized = endpoint.startsWith('/') ? endpoint : `/${endpoint}`;
+  const args = ['api', '--method', method.toUpperCase(), '--include', normalized];
+  if (data !== undefined) {
+    args.push('--header', 'Content-Type: application/json', '--input', '-');
+  }
+  const env = safeChildEnv(process.env, { GITLAB_HOST: ctx.host, GITLAB_TOKEN: token });
+  const result = await runCommand('glab', args, {
+    env,
+    input: data === undefined ? undefined : JSON.stringify(data),
+    timeoutMs: 120_000,
+  });
+  const combined = `${result.stdout}\n${result.stderr}`;
+  const status = Number(
+    result.stdout.match(/^HTTP\/[^\s]+ (\d{3})/m)?.[1] ??
+      combined.match(/\bHTTP (\d{3})\b/)?.[1] ??
+      0,
+  );
+  const separator = result.stdout.search(/\r?\n\r?\n/);
+  const bodyText = (separator >= 0 ? result.stdout.slice(separator) : result.stdout).trim();
+  let body = null;
+  try {
+    body = JSON.parse(bodyText);
+  } catch {
+    // Non-JSON error bodies are still available through the sanitized message.
+  }
+  return {
+    ok: result.status === 0 && status >= 200 && status < 300,
+    status,
+    body,
+    message: sanitizeText(ctx, combined),
+  };
 }
 
 async function addIssueNoteAs(ctx, token, project, iid, body) {
@@ -427,6 +505,16 @@ export async function withPrivateTempFiles(ctx, entries, callback) {
   } finally {
     for (const file of files) rmSync(file, { force: true });
   }
+}
+
+export function cleanupTempWorkspace(ctx) {
+  if (!ctx?.tempDir) return true;
+  try {
+    rmSync(ctx.tempDir, { recursive: true, force: true });
+  } catch {
+    return false;
+  }
+  return !existsSync(ctx.tempDir);
 }
 
 async function waitFor(fn, { timeoutMs = 120_000, intervalMs = 2000, label = 'condition' } = {}) {
@@ -744,12 +832,37 @@ async function setupTokenIsolation(ctx, report) {
   details.sync_token_api_status = syncApiAttempt.status;
   details.sync_token_api_denied =
     !syncApiAttempt.ok && isAuthorizationDenial(syncApiAttempt.status);
+  const syncProbeBranch = `smoke/sync-token-${ctx.suffix}`;
+  const syncPush = await runGit(ctx, ['push', 'origin', `HEAD:refs/heads/${syncProbeBranch}`], {
+    token: ctx.tokens.sync,
+    allowFailure: true,
+  });
+  const syncBranch = await glabApiAttempt(
+    ctx,
+    ctx.tokens.code,
+    `/projects/${ctx.codeProject.encodedPath}/repository/branches/${encodeURIComponent(syncProbeBranch)}`,
+  );
+  let syncProbeCleaned = true;
+  if (syncPush.status === 0 || syncBranch.ok) {
+    const deleted = await glabApiAttempt(
+      ctx,
+      ctx.tokens.code,
+      `/projects/${ctx.codeProject.encodedPath}/repository/branches/${encodeURIComponent(syncProbeBranch)}`,
+      { method: 'DELETE' },
+    );
+    syncProbeCleaned = deleted.ok || deleted.status === 404;
+  }
+  details.sync_token_push_status = syncPush.status;
+  details.sync_token_push_ok = syncPush.status === 0 && syncBranch.ok;
+  details.sync_token_probe_cleaned = syncProbeCleaned;
   const ok =
     issueRead.ok &&
     details.issue_token_code_project_denied &&
     codeRead.ok &&
     details.code_token_issue_project_denied &&
-    details.sync_token_api_denied;
+    details.sync_token_api_denied &&
+    details.sync_token_push_ok &&
+    details.sync_token_probe_cleaned;
   recordCheck(report, 'token-isolation', ok ? 'passed' : 'failed', details);
   if (!ok)
     throw new OnlineError(
@@ -761,7 +874,7 @@ async function setupTokenIsolation(ctx, report) {
 
 async function createBranchesAndCi(ctx, report) {
   const workdir = ctx.workdir;
-  const ci = `stages:\n  - verify\n\nsmoke:success:\n  stage: verify\n  rules:\n    - if: '$CI_PIPELINE_SOURCE == "merge_request_event" && $CI_MERGE_REQUEST_SOURCE_BRANCH_NAME == "story/1.1"'\n    - if: '$CI_PIPELINE_SOURCE == "merge_request_event" && $CI_MERGE_REQUEST_SOURCE_BRANCH_NAME == "story/1.5"'\n    - if: '$CI_PIPELINE_SOURCE == "push" && $CI_COMMIT_BRANCH == "main"'\n    - if: '$CI_PIPELINE_SOURCE == "schedule"'\n    - if: '$CI_PIPELINE_SOURCE == "trigger"'\n    - if: '$CI_PIPELINE_SOURCE == "web"'\n  script:\n    - echo "SMOKE_SUCCESS"\n    - 'echo "PROTECTED_VAR_PRESENT=\${SMOKE_PROTECTED_VAR:+yes}" '\n    - 'echo "PUBLIC_VAR_PRESENT=\${SMOKE_PUBLIC_VAR:+yes}" '\n    - 'echo "PIPELINE_SOURCE=\${CI_PIPELINE_SOURCE}" '\n    - 'echo "EVENT_KIND=\${BMAD_GLAB_EVENT_KIND:-}" '\n    - 'echo "EVENT_ISSUE_IID=\${BMAD_GLAB_EVENT_ISSUE_IID:-}" '\n\nsmoke:unprotected-vars:\n  stage: verify\n  rules:\n    - if: '$CI_PIPELINE_SOURCE == "push" && $CI_COMMIT_BRANCH == "smoke/vars-unprotected"'\n  script:\n    - 'echo "UNPROTECTED_BRANCH_PROTECTED_VAR_PRESENT=\${SMOKE_PROTECTED_VAR:+yes}" '\n    - 'echo "UNPROTECTED_BRANCH_PUBLIC_VAR_PRESENT=\${SMOKE_PUBLIC_VAR:+yes}" '\n\nsmoke:fail:\n  stage: verify\n  rules:\n    - if: '$CI_PIPELINE_SOURCE == "merge_request_event" && $CI_MERGE_REQUEST_SOURCE_BRANCH_NAME == "story/1.6"'\n  script:\n    - echo "SMOKE_INTENTIONAL_FAILURE"\n    - exit 1\n\nsmoke:manual:\n  stage: verify\n  rules:\n    - if: '$CI_PIPELINE_SOURCE == "merge_request_event" && $CI_MERGE_REQUEST_SOURCE_BRANCH_NAME == "smoke/pending-ci"'\n  when: manual\n  allow_failure: false\n  script:\n    - echo "SMOKE_MANUAL"\n\nsmoke:pat-push:\n  stage: verify\n  rules:\n    - if: '$CI_PIPELINE_SOURCE == "push" && $CI_COMMIT_BRANCH == "smoke/pat-push"'\n  script:\n    - |\n      cat > /tmp/bmad-pat-askpass.sh <<'ASKPASS'\n      #!/bin/sh\n      case "$1" in\n        *Username*) printf '%s\\n' "oauth2" ;;\n        *Password*) printf '%s\\n' "$BMAD_GLAB_GIT_PASSWORD" ;;\n      esac\n      ASKPASS\n      chmod 700 /tmp/bmad-pat-askpass.sh\n      for key in $(env | cut -d= -f1 | grep '^GIT_CONFIG_'); do unset "$key"; done\n      echo "GIT_ENV_KEYS=$(env | cut -d= -f1 | grep -E '^GIT|^CI_JOB' | sort | tr '\\n' ',')"\n      node -e "fetch('https://'+process.env.CI_SERVER_HOST+'/api/v4/personal_access_tokens/self',{headers:{'PRIVATE-TOKEN':process.env.SMOKE_PUSH_TOKEN}}).then(async r=>console.log('PAT_SELF='+r.status+' '+((await r.json()).name||''))).catch(e=>console.log('PAT_SELF_ERROR='+e.message))"\n      test -n "$SMOKE_PUSH_TOKEN" || { echo "SMOKE_PUSH_TOKEN_MISSING"; exit 1; }\n      echo "SMOKE_PUSH_TOKEN_LEN=\${#SMOKE_PUSH_TOKEN}"\n      git config user.email bmad-online@example.invalid\n      git config user.name bmad-online\n      git checkout -B ci-pat-push-probe\n      echo pat-push-probe > .pat-push-probe\n      git add .pat-push-probe\n      git commit -m "test: project access token push probe"\n      env -u CI_JOB_TOKEN BMAD_GLAB_GIT_PASSWORD="$SMOKE_PUSH_TOKEN" GIT_ASKPASS=/tmp/bmad-pat-askpass.sh GIT_TERMINAL_PROMPT=0 git -c credential.helper= -c core.askPass=/tmp/bmad-pat-askpass.sh -c http.extraheader= push "https://oauth2@\${CI_SERVER_HOST}/\${CI_PROJECT_PATH}.git" HEAD:refs/heads/ci-pat-push-probe\n\nsmoke:job-token-push:\n  stage: verify\n  rules:\n    - if: '$CI_PIPELINE_SOURCE == "push" && $CI_COMMIT_BRANCH == "smoke/job-token-push"'\n  allow_failure: true\n  script:\n    - |\n      git config user.email bmad-online@example.invalid\n      git config user.name bmad-online\n      git checkout -B ci-job-token-probe\n      echo job-token-probe > .job-token-probe\n      git add .job-token-probe\n      git commit -m "test: ci job token push probe"\n      if git push origin HEAD:refs/heads/ci-job-token-probe; then\n        echo "CI_JOB_TOKEN_PUSH=accepted"\n      else\n        echo "CI_JOB_TOKEN_PUSH=rejected"\n      fi\n`;
+  const ci = `stages:\n  - verify\n\nsmoke:success:\n  stage: verify\n  rules:\n    - if: '$CI_PIPELINE_SOURCE == "merge_request_event" && $CI_MERGE_REQUEST_SOURCE_BRANCH_NAME == "story/1.1"'\n    - if: '$CI_PIPELINE_SOURCE == "merge_request_event" && $CI_MERGE_REQUEST_SOURCE_BRANCH_NAME == "story/1.5"'\n    - if: '$CI_PIPELINE_SOURCE == "push" && $CI_COMMIT_BRANCH == "main"'\n    - if: '$CI_PIPELINE_SOURCE == "schedule"'\n    - if: '$CI_PIPELINE_SOURCE == "trigger"'\n    - if: '$CI_PIPELINE_SOURCE == "web"'\n  script:\n    - echo "SMOKE_SUCCESS"\n    - 'echo "PROTECTED_VAR_PRESENT=\${SMOKE_PROTECTED_VAR:+yes}" '\n    - 'echo "PUBLIC_VAR_PRESENT=\${SMOKE_PUBLIC_VAR:+yes}" '\n    - 'echo "PIPELINE_SOURCE=\${CI_PIPELINE_SOURCE}" '\n    - 'echo "EVENT_KIND=\${BMAD_GLAB_EVENT_KIND:-}" '\n    - 'echo "EVENT_ISSUE_IID=\${BMAD_GLAB_EVENT_ISSUE_IID:-}" '\n\nsmoke:unprotected-vars:\n  stage: verify\n  rules:\n    - if: '$CI_PIPELINE_SOURCE == "push" && $CI_COMMIT_BRANCH == "smoke/vars-unprotected"'\n  script:\n    - 'echo "UNPROTECTED_BRANCH_PROTECTED_VAR_PRESENT=\${SMOKE_PROTECTED_VAR:+yes}\${SMOKE_PROTECTED_VAR:-no}" '\n    - 'echo "UNPROTECTED_BRANCH_PUBLIC_VAR_PRESENT=\${SMOKE_PUBLIC_VAR:+yes}\${SMOKE_PUBLIC_VAR:-no}" '\n\nsmoke:fail:\n  stage: verify\n  rules:\n    - if: '$CI_PIPELINE_SOURCE == "merge_request_event" && $CI_MERGE_REQUEST_SOURCE_BRANCH_NAME == "story/1.6"'\n  script:\n    - echo "SMOKE_INTENTIONAL_FAILURE"\n    - exit 1\n\nsmoke:manual:\n  stage: verify\n  rules:\n    - if: '$CI_PIPELINE_SOURCE == "merge_request_event" && $CI_MERGE_REQUEST_SOURCE_BRANCH_NAME == "smoke/pending-ci"'\n  when: manual\n  allow_failure: false\n  script:\n    - echo "SMOKE_MANUAL"\n\nsmoke:pat-push:\n  stage: verify\n  rules:\n    - if: '$CI_PIPELINE_SOURCE == "push" && $CI_COMMIT_BRANCH == "smoke/pat-push"'\n  script:\n    - |\n      cat > /tmp/bmad-pat-askpass.sh <<'ASKPASS'\n      #!/bin/sh\n      case "$1" in\n        *Username*) printf '%s\\n' "oauth2" ;;\n        *Password*) printf '%s\\n' "$BMAD_GLAB_GIT_PASSWORD" ;;\n      esac\n      ASKPASS\n      chmod 700 /tmp/bmad-pat-askpass.sh\n      for key in $(env | cut -d= -f1 | grep '^GIT_CONFIG_'); do unset "$key"; done\n      echo "GIT_ENV_KEYS=$(env | cut -d= -f1 | grep -E '^GIT|^CI_JOB' | sort | tr '\\n' ',')"\n      node -e "fetch('https://'+process.env.CI_SERVER_HOST+'/api/v4/personal_access_tokens/self',{headers:{'PRIVATE-TOKEN':process.env.SMOKE_PUSH_TOKEN}}).then(async r=>console.log('PAT_SELF='+r.status+' '+((await r.json()).name||''))).catch(e=>console.log('PAT_SELF_ERROR='+e.message))"\n      test -n "$SMOKE_PUSH_TOKEN" || { echo "SMOKE_PUSH_TOKEN_MISSING"; exit 1; }\n      echo "SMOKE_PUSH_TOKEN_LEN=\${#SMOKE_PUSH_TOKEN}"\n      git config user.email bmad-online@example.invalid\n      git config user.name bmad-online\n      git checkout -B ci-pat-push-probe\n      echo pat-push-probe > .pat-push-probe\n      git add .pat-push-probe\n      git commit -m "test: project access token push probe"\n      env -u CI_JOB_TOKEN BMAD_GLAB_GIT_PASSWORD="$SMOKE_PUSH_TOKEN" GIT_ASKPASS=/tmp/bmad-pat-askpass.sh GIT_TERMINAL_PROMPT=0 git -c credential.helper= -c core.askPass=/tmp/bmad-pat-askpass.sh -c http.extraheader= push "https://oauth2@\${CI_SERVER_HOST}/\${CI_PROJECT_PATH}.git" HEAD:refs/heads/ci-pat-push-probe\n\nsmoke:job-token-push:\n  stage: verify\n  rules:\n    - if: '$CI_PIPELINE_SOURCE == "push" && $CI_COMMIT_BRANCH == "smoke/job-token-push"'\n  allow_failure: true\n  script:\n    - |\n      git config user.email bmad-online@example.invalid\n      git config user.name bmad-online\n      git checkout -B ci-job-token-probe\n      echo job-token-probe > .job-token-probe\n      git add .job-token-probe\n      git commit -m "test: ci job token push probe"\n      if git push origin HEAD:refs/heads/ci-job-token-probe; then\n        echo "CI_JOB_TOKEN_PUSH=accepted"\n      else\n        echo "CI_JOB_TOKEN_PUSH=rejected"\n      fi\n`;
   writeFileInWorkdir(workdir, '.gitlab-ci.yml', ci);
   const template = readFileSync(
     path.join(REPO_ROOT, 'skills/bmad-glab-autopilot/assets/glab-intake.toml'),
@@ -1018,7 +1131,8 @@ async function runMrAndSyncChecks(ctx, report) {
   );
   await waitForGreenMr(ctx, mr.iid);
 
-  // Wrong head assertion must fail against real MR data.
+  // Leave the story branch so mr-check compares the supplied SHA with the real MR head.
+  await runGit(ctx, ['checkout', ctx.defaultBranch], { token: ctx.tokens.code });
   const wrongHead = await runProductScript(
     ctx,
     SCRIPT_PATHS.mrCheck,
@@ -1028,11 +1142,7 @@ async function runMrAndSyncChecks(ctx, report) {
   recordCheck(
     report,
     'mr-head-assertion',
-    wrongHead.status !== 0 &&
-      (wrongHead.json?.error === 'local_head_mismatch' ||
-        wrongHead.json?.error === 'mr_head_mismatch')
-      ? 'passed'
-      : 'failed',
+    wrongHead.status !== 0 && wrongHead.json?.error === 'mr_head_mismatch' ? 'passed' : 'failed',
     {
       wrong_head_exit: wrongHead.status,
       error: wrongHead.json?.error ?? null,
@@ -1571,23 +1681,27 @@ async function runSyncChecks(ctx, report) {
     },
   );
   // Real mirror with --dry-run off, then verify local ticket leaf contains done.
+  const primaryTicketRel =
+    '_bmad-output/initiative-online/tickets/epic-online/tickets/story-primary.md';
+  const primaryTicketPath = path.join(ctx.workdir, primaryTicketRel);
+  const preMirrorTicket = readFileSync(primaryTicketPath, 'utf8');
+  writeFileSync(
+    primaryTicketPath,
+    preMirrorTicket.replace(/^tracker_status:.*$/m, 'tracker_status: in-progress'),
+  );
   const mirrored = await runProductScript(
     ctx,
     SCRIPT_PATHS.sync,
     ['--project-root', ctx.workdir, '--container', 'initiative-online', '--no-cleanup'],
     { env: productEnv(ctx), timeoutMs: 180_000 },
   );
-  const localTicket = readFileSync(
-    path.join(
-      ctx.workdir,
-      '_bmad-output/initiative-online/tickets/epic-online/tickets/story-primary.md',
-    ),
-    'utf8',
-  );
+  const localTicket = readFileSync(primaryTicketPath, 'utf8');
   recordCheck(
     report,
     'story-sync-mirror',
-    mirrored.json?.ok === true && localTicket.includes('tracker_status: done')
+    mirrored.json?.ok === true &&
+      (mirrored.json?.changed_files ?? []).includes(primaryTicketRel) &&
+      localTicket.includes('tracker_status: done')
       ? 'passed'
       : 'failed',
     {
@@ -2054,10 +2168,11 @@ async function runModelChecks(ctx, report) {
     LANG: process.env.LANG || 'C.UTF-8',
     TRIAGE_API_KEY: deepseekKey,
   };
+  const resultFile = path.join(ctx.tempDir, 'triage-result.json');
   const analyze = await runProductScript(
     ctx,
     SCRIPT_PATHS.triage,
-    ['analyze', '--input', planFile, '--output', path.join(ctx.tempDir, 'triage-result.json')],
+    ['analyze', '--input', planFile, '--output', resultFile],
     { env: analyzeEnv, cwd: ctx.workdir, timeoutMs: 120_000, allowFailure: true },
   );
   const candidate = plan.json?.triage_candidates?.find(
@@ -2073,38 +2188,55 @@ async function runModelChecks(ctx, report) {
         evidence: proposal.proposal_hash ? 'hash-present' : 'missing',
       }
     : null;
-  const noTokenLeak = !JSON.stringify(analyze.json ?? {}).includes(deepseekKey);
-  if (proposal && analyze.status === 0 && noTokenLeak) {
-    const writeback = await runProductScript(
-      ctx,
-      SCRIPT_PATHS.triage,
-      [
-        'writeback',
-        '--project-root',
-        ctx.workdir,
-        '--policy',
-        triagePolicyPath,
-        '--input',
-        path.join(ctx.tempDir, 'triage-result.json'),
-      ],
-      { env: productEnv(ctx), cwd: ctx.workdir, timeoutMs: 120_000, allowFailure: true },
-    );
-    recordCheck(report, 'model-provider', writeback.json?.ok === true ? 'passed' : 'failed', {
-      provider: 'deepseek',
-      model: analyze.json?.proposals?.[0]?.model ?? 'deepseek-flash',
-      duration_ms: analyze.duration_ms,
-      issue_iid: ctx.issues.triage.iid,
-      candidate: Boolean(candidate),
-      proposal: proposalSafe,
-      writeback_ok: writeback.json?.ok === true,
-      key_absent: noTokenLeak,
-    });
-  } else {
-    recordLimitation(report, 'model-provider', 'real_model_call_failed', {
-      analyze_exit: analyze.status,
-      failures: analyze.json?.failures ?? [],
-      key_absent: noTokenLeak,
-    });
+  const resultText = existsSync(resultFile) ? readFileSync(resultFile, 'utf8') : '';
+  const noTokenLeak = ![
+    analyze.stdout,
+    analyze.stderr,
+    JSON.stringify(analyze.json ?? {}),
+    resultText,
+  ].some((value) => String(value ?? '').includes(deepseekKey));
+  try {
+    if (!noTokenLeak) {
+      recordCheck(report, 'model-provider', 'failed', {
+        provider: 'deepseek',
+        reason: 'model_key_leak_detected',
+        key_absent: false,
+        duration_ms: analyze.duration_ms,
+      });
+    } else if (proposal && analyze.status === 0) {
+      const writeback = await runProductScript(
+        ctx,
+        SCRIPT_PATHS.triage,
+        [
+          'writeback',
+          '--project-root',
+          ctx.workdir,
+          '--policy',
+          triagePolicyPath,
+          '--input',
+          resultFile,
+        ],
+        { env: productEnv(ctx), cwd: ctx.workdir, timeoutMs: 120_000, allowFailure: true },
+      );
+      recordCheck(report, 'model-provider', writeback.json?.ok === true ? 'passed' : 'failed', {
+        provider: 'deepseek',
+        model: analyze.json?.proposals?.[0]?.model ?? 'deepseek-flash',
+        duration_ms: analyze.duration_ms,
+        issue_iid: ctx.issues.triage.iid,
+        candidate: Boolean(candidate),
+        proposal: proposalSafe,
+        writeback_ok: writeback.json?.ok === true,
+        key_absent: noTokenLeak,
+      });
+    } else {
+      recordLimitation(report, 'model-provider', 'real_model_call_failed', {
+        analyze_exit: analyze.status,
+        failures: analyze.json?.failures ?? [],
+        key_absent: noTokenLeak,
+      });
+    }
+  } finally {
+    rmSync(resultFile, { force: true });
   }
   // Failure isolation and missing-key handling; no extra provider call.
   const isolation = await runCommand(
@@ -2247,113 +2379,152 @@ async function runWebhookRelayChecks(ctx, report) {
     throw error;
   }
   const relayPort = 9123;
-  const relay = await colabExec(
-    ctx,
-    `bash ${remoteHelper} start-relay ${remoteSecret} ${remoteTrigger} ${ctx.codeProjectInfo.id} main http://127.0.0.1:8929/api/v4 ${ctx.issuePath},${ctx.codePath} ${relayPort} ${remoteRelay}`,
-  );
-  const tunnel = await colabExec(ctx, `bash ${remoteHelper} start-tunnel ${relayPort}`);
-  const url = sanitizeText(ctx, `${tunnel.stdout} ${tunnel.stderr}`).match(
-    /https:\/\/[a-z0-9-]+\.trycloudflare\.com/,
-  )?.[0];
-  if (!url) {
-    recordLimitation(report, 'webhook-relay', 'second_tunnel_url_missing', {
-      relay_exit: relay.status,
-      tunnel_exit: tunnel.status,
-    });
-    return;
-  }
-  let ready = true;
+  let runtimeStarted = false;
   try {
-    await colabExec(
+    runtimeStarted = true;
+    const relay = await colabExec(
       ctx,
-      `for i in $(seq 1 20); do code=$(curl -sS -o /dev/null -w '%{http_code}' -X POST -H 'content-type: application/json' -d '{}' ${url}); [ "$code" = "401" ] && exit 0; sleep 1; done; exit 1`,
+      `bash ${remoteHelper} start-relay ${remoteSecret} ${remoteTrigger} ${ctx.codeProjectInfo.id} main http://127.0.0.1:8929/api/v4 ${ctx.issuePath},${ctx.codePath} ${relayPort} ${remoteRelay}`,
     );
-  } catch {
-    ready = false;
-  }
-  if (!ready) {
-    recordLimitation(report, 'webhook-relay', 'tunnel_http_not_ready', { tunnel_url: url });
-    return;
-  }
-  const hook = await glabApiAs(ctx, ctx.rootToken, `/projects/${ctx.issueProjectInfo.id}/hooks`, {
-    method: 'POST',
-    data: {
-      url,
-      token: secret,
-      issues_events: true,
-      note_events: true,
-      push_events: false,
-      merge_requests_events: false,
-      pipeline_events: false,
-      log_successful_deliveries: true,
-    },
-  });
-  const mainBranch = await glabApiAs(
-    ctx,
-    ctx.rootToken,
-    `/projects/${ctx.codeProjectInfo.id}/repository/branches/main`,
-  );
-  const mainSha = mainBranch.commit?.id ?? ctx.mainHead;
-  await sleep(5000);
-  let webhookPipeline = null;
-  for (let attempt = 1; attempt <= 2 && !webhookPipeline; attempt += 1) {
-    await updateIssue(
-      ctx.issueProject,
-      ctx.issues.webhook.iid,
-      { description: `Webhook smoke attempt ${attempt} at ${new Date().toISOString()}` },
-      { env: ctx.issueEnv },
-    );
+    const tunnel = await colabExec(ctx, `bash ${remoteHelper} start-tunnel ${relayPort}`);
+    const url = sanitizeText(ctx, `${tunnel.stdout} ${tunnel.stderr}`).match(
+      /https:\/\/[a-z0-9-]+\.trycloudflare\.com/,
+    )?.[0];
+    if (!url) {
+      recordCheck(report, 'webhook-relay', 'failed', {
+        reason: 'second_tunnel_url_missing',
+        relay_exit: relay.status,
+        tunnel_exit: tunnel.status,
+      });
+      return;
+    }
     try {
-      webhookPipeline = await waitFor(
-        async () => {
-          const pipelines = await listPipelines(ctx.codeProject, mainSha, { env: ctx.codeEnv });
-          return (
-            (pipelines ?? []).find(
-              (item) =>
-                item.source === 'trigger' &&
-                item.status === 'success' &&
-                Number(item.id) > Number(ctx.triggerPipelineId ?? 0),
-            ) ?? null
-          );
-        },
-        { timeoutMs: 30_000, intervalMs: 2000, label: 'webhook-triggered pipeline' },
+      await colabExec(
+        ctx,
+        `for i in $(seq 1 20); do code=$(curl -sS -o /dev/null -w '%{http_code}' -X POST -H 'content-type: application/json' -d '{}' ${url}); [ "$code" = "401" ] && exit 0; sleep 1; done; exit 1`,
       );
-    } catch {
-      // A rapid-tunnel DNS lookup can fail on the first delivery; a second event retries.
+    } catch (error) {
+      recordCheck(report, 'webhook-relay', 'failed', {
+        reason: 'tunnel_http_not_ready',
+        tunnel_url: url,
+        message: sanitizeText(ctx, error.message),
+      });
+      return;
+    }
+    const hook = await glabApiAs(ctx, ctx.rootToken, `/projects/${ctx.issueProjectInfo.id}/hooks`, {
+      method: 'POST',
+      data: {
+        url,
+        token: secret,
+        issues_events: true,
+        note_events: true,
+        push_events: false,
+        merge_requests_events: false,
+        pipeline_events: false,
+        log_successful_deliveries: true,
+      },
+    });
+    const mainBranch = await glabApiAs(
+      ctx,
+      ctx.rootToken,
+      `/projects/${ctx.codeProjectInfo.id}/repository/branches/main`,
+    );
+    const mainSha = mainBranch.commit?.id ?? ctx.mainHead;
+    await sleep(5000);
+    let webhookPipeline = null;
+    let lastPipeline = null;
+    let lastWaitError = null;
+    for (let attempt = 1; attempt <= 2 && !webhookPipeline; attempt += 1) {
+      await updateIssue(
+        ctx.issueProject,
+        ctx.issues.webhook.iid,
+        { description: `Webhook smoke attempt ${attempt} at ${new Date().toISOString()}` },
+        { env: ctx.issueEnv },
+      );
+      try {
+        webhookPipeline = await waitFor(
+          async () => {
+            const pipelines = await listPipelines(ctx.codeProject, mainSha, { env: ctx.codeEnv });
+            const candidate = selectLatestWebhookPipeline(pipelines, ctx.triggerPipelineId);
+            if (candidate) lastPipeline = candidate;
+            if (
+              candidate &&
+              ['success', 'failed', 'canceled', 'cancelled', 'timed_out'].includes(candidate.status)
+            ) {
+              return candidate;
+            }
+            return null;
+          },
+          { timeoutMs: 30_000, intervalMs: 2000, label: 'webhook-triggered pipeline' },
+        );
+      } catch (error) {
+        lastWaitError = sanitizeText(ctx, error.message);
+      }
+    }
+    const hookEvents = await glabApiAttempt(
+      ctx,
+      ctx.rootToken,
+      `/projects/${ctx.issueProjectInfo.id}/hooks/${hook.id}/events`,
+    );
+    const latestHookStatus = Array.isArray(hookEvents.data)
+      ? (hookEvents.data.at(-1)?.response_status ?? null)
+      : null;
+    if (!webhookPipeline) {
+      recordCheck(report, 'webhook-relay', 'failed', {
+        reason: lastPipeline ? 'webhook_pipeline_not_terminal' : 'webhook_pipeline_not_observed',
+        tunnel_url: url,
+        hook_id: hook.id,
+        pipeline_id: lastPipeline?.id ?? null,
+        pipeline_status: lastPipeline?.status ?? null,
+        last_wait_error: lastWaitError,
+        latest_hook_response_status: latestHookStatus,
+      });
+      return;
+    }
+    const webhookJobs = await listPipelineJobs(ctx.codeProject, webhookPipeline.id, {
+      env: ctx.codeEnv,
+    });
+    const webhookJob = webhookJobs.find((job) => job.name === 'smoke:success') ?? webhookJobs[0];
+    const webhookLog = webhookJob ? await jobLog(ctx, ctx.codeProject, webhookJob.id) : '';
+    const webhookMatched =
+      webhookPipeline.status === 'success' &&
+      webhookLog.includes(`EVENT_ISSUE_IID=${ctx.issues.webhook.iid}`);
+    recordCheck(report, 'webhook-relay', webhookMatched ? 'passed' : 'failed', {
+      hook_id: hook.id,
+      tunnel_url: url,
+      relay_pid: relay.stdout.match(/RELAY_PID=(\d+)/)?.[1] ?? null,
+      pipeline_id: webhookPipeline.id,
+      pipeline_source: webhookPipeline.source,
+      pipeline_status: webhookPipeline.status,
+      event_issue_iid_matched: webhookMatched,
+      latest_hook_response_status: latestHookStatus,
+    });
+    addResource(report, 'webhook', { id: hook.id, url, pipeline_id: webhookPipeline.id });
+  } finally {
+    if (runtimeStarted) {
+      try {
+        await colabExec(ctx, `rm -f ${remoteSecret} ${remoteTrigger}`);
+      } catch {
+        // Best-effort removal of uploaded relay credentials if startup failed early.
+      }
+      try {
+        const stopped = await colabExec(
+          ctx,
+          `bash ${remoteHelper} stop-relay /root/bmad-glab-relay.pid /root/bmad-glab-webhook-tunnel.pid`,
+        );
+        addResource(report, 'webhook_runtime_cleanup', {
+          relay_stopped: /RELAY_STOPPED=true/.test(stopped.stdout),
+          tunnel_stopped: /TUNNEL_STOPPED=true/.test(stopped.stdout),
+        });
+      } catch (error) {
+        addResource(report, 'webhook_runtime_cleanup', {
+          relay_stopped: false,
+          tunnel_stopped: false,
+          error: sanitizeText(ctx, error.message),
+        });
+      }
     }
   }
-  if (!webhookPipeline) {
-    recordLimitation(report, 'webhook-relay', 'webhook_pipeline_not_observed', {
-      tunnel_url: url,
-      hook_id: hook.id,
-    });
-    return;
-  }
-  const webhookJobs = await listPipelineJobs(ctx.codeProject, webhookPipeline.id, {
-    env: ctx.codeEnv,
-  });
-  const webhookJob = webhookJobs.find((job) => job.name === 'smoke:success') ?? webhookJobs[0];
-  const webhookLog = webhookJob ? await jobLog(ctx, ctx.codeProject, webhookJob.id) : '';
-  const webhookMatched = webhookLog.includes(`EVENT_ISSUE_IID=${ctx.issues.webhook.iid}`);
-  const hookEvents = await glabApiAttempt(
-    ctx,
-    ctx.rootToken,
-    `/projects/${ctx.issueProjectInfo.id}/hooks/${hook.id}/events`,
-  );
-  const latestHookStatus = Array.isArray(hookEvents.data)
-    ? (hookEvents.data.at(-1)?.response_status ?? null)
-    : null;
-  recordCheck(report, 'webhook-relay', webhookMatched ? 'passed' : 'failed', {
-    hook_id: hook.id,
-    tunnel_url: url,
-    relay_pid: relay.stdout.match(/RELAY_PID=(\d+)/)?.[1] ?? null,
-    pipeline_id: webhookPipeline.id,
-    pipeline_source: webhookPipeline.source,
-    event_issue_iid_matched: webhookMatched,
-    latest_hook_response_status: latestHookStatus,
-  });
-  addResource(report, 'webhook', { id: hook.id, url, pipeline_id: webhookPipeline.id });
-  // Leave the secondary tunnel/relay running for audit in this temporary environment.
 }
 
 async function colabUpload(ctx, localPath, remotePath) {
@@ -2376,7 +2547,7 @@ async function colabExec(ctx, shellCommand) {
     GOOGLE_APPLICATION_CREDENTIALS: ctx.config.googleCredentials,
   });
   delete env.PYTHONPATH;
-  const code = `!bash -lc ${JSON.stringify(shellCommand)}\n`;
+  const code = buildColabExecCode(shellCommand);
   const result = await runCommand(
     ctx.config.colabBin,
     ['--auth=adc', 'exec', '--timeout', '600', '-s', ctx.config.colabSession],
@@ -2682,13 +2853,15 @@ async function setupResources(ctx, report) {
   let devToken = null;
   try {
     const username = `bmad-online-dev-${suffix}`;
+    const devPassword = `Aa1!${randomBytes(18).toString('base64url')}`;
+    registerSecret(ctx, devPassword);
     devUser = await glabApiAs(ctx, ctx.rootToken, '/users', {
       method: 'POST',
       data: {
         name: 'BMAD Online Developer',
         username,
         email: `${username}@example.invalid`,
-        password: `Aa1!${randomBytes(18).toString('base64url')}`,
+        password: devPassword,
         skip_confirmation: true,
         can_create_group: false,
         projects_limit: 0,
@@ -2712,8 +2885,10 @@ async function setupResources(ctx, report) {
       access_level: 30,
     });
   } catch (error) {
-    recordLimitation(report, 'developer-user', 'admin_user_creation_unavailable', {
-      message: sanitizeText(ctx, error.message),
+    const message = sanitizeText(ctx, error.message);
+    recordCheck(report, 'developer-user', 'failed', { message });
+    throw new OnlineError('developer_user_setup_failed', 'developer user setup failed', {
+      message,
     });
   }
   ctx.tokens = {
@@ -3123,15 +3298,40 @@ async function runControlPlaneChecks(ctx, report) {
     /HTTP (?:400|403)/i.test(String(blockerLink.json?.message ?? '')) &&
     !blockerPresent
   ) {
-    recordLimitation(report, 'issue-links-blocked-by', 'gitlab_ce_free_rejected_blocking_link', {
-      http_error: blockerLink.json?.message ?? null,
-      api_status: 400,
-      note: '产品按契约 fail-closed，没有退化为 relates_to；单元测试覆盖受支持实例上的 link_type 请求。',
-    });
-    recordCheck(report, 'issue-links-blocked-by-fail-closed', 'passed', {
-      error: blockerLink.json?.message ?? null,
-      unexpected_link_absent: !blockerPresent,
-    });
+    const detail = await glabApiDetailedAttempt(
+      ctx,
+      ctx.tokens.issue,
+      `/projects/${ctx.issueProject.encodedPath}/issues/${ctx.issues.linkTarget.iid}/links`,
+      {
+        method: 'POST',
+        data: {
+          target_project_id: ctx.issueProjectInfo.id,
+          target_issue_iid: ctx.issues.blocker.iid,
+          link_type: 'is_blocked_by',
+        },
+      },
+    );
+    if (isUnsupportedBlockingLinkResponse(detail)) {
+      recordLimitation(report, 'issue-links-blocked-by', 'gitlab_ce_free_rejected_blocking_link', {
+        http_error: blockerLink.json?.message ?? null,
+        api_status: detail.status,
+        api_error: detail.body?.error ?? detail.message,
+        note: '产品按契约 fail-closed，没有退化为 relates_to；单元测试覆盖受支持实例上的 link_type 请求。',
+      });
+      recordCheck(report, 'issue-links-blocked-by-fail-closed', 'passed', {
+        error: blockerLink.json?.message ?? null,
+        unexpected_link_absent: !blockerPresent,
+      });
+    } else {
+      recordCheck(report, 'issue-links-blocked-by', 'failed', {
+        exit: blockerLink.status,
+        error: blockerLink.json?.error ?? null,
+        message: blockerLink.json?.message ?? null,
+        detail_status: detail.status,
+        detail_error: detail.body?.error ?? detail.message,
+        link_types: linkTypes,
+      });
+    }
   } else {
     recordCheck(report, 'issue-links-blocked-by', 'failed', {
       exit: blockerLink.status,
@@ -3304,7 +3504,25 @@ export async function runOnlineSmoke(config) {
     report.policy_digest_demo = policyDigest(
       loadPolicy(path.join(ctx.workdir, '_bmad/custom/glab-intake.toml')),
     );
-    report.workdir = ctx.workdir;
+    const workspaceRemoved = cleanupTempWorkspace(ctx);
+    const webhookCleanup = report.resources.webhook_runtime_cleanup;
+    report.temp_workspace_removed = workspaceRemoved;
+    report.resources.cleanup = {
+      local_temp_workspace: workspaceRemoved ? 'removed' : 'retained',
+      gitlab_resources: 'retained_temporary',
+      main_cloudflared: 'retained',
+      webhook_relay: webhookCleanup
+        ? webhookCleanup.relay_stopped
+          ? 'stopped'
+          : 'retained_or_unknown'
+        : 'not_started_or_skipped',
+      webhook_tunnel: webhookCleanup
+        ? webhookCleanup.tunnel_stopped
+          ? 'stopped'
+          : 'retained_or_unknown'
+        : 'not_started_or_skipped',
+    };
+    report.workdir = workspaceRemoved ? null : ctx.workdir;
     return redactOnlineReport(report, [...ctx.secrets]);
   } catch (error) {
     const failed =
@@ -3318,10 +3536,19 @@ export async function runOnlineSmoke(config) {
     report.finished_at = new Date().toISOString();
     report.ok = false;
     report.status = 'failed';
-    report.workdir = ctx.workdir;
+    const workspaceRemoved = cleanupTempWorkspace(ctx);
+    report.temp_workspace_removed = workspaceRemoved;
+    report.resources.cleanup = {
+      local_temp_workspace: workspaceRemoved ? 'removed' : 'retained',
+      gitlab_resources: 'retained_temporary',
+      main_cloudflared: 'retained',
+      webhook_relay: 'see_webhook_runtime_cleanup',
+      webhook_tunnel: 'see_webhook_runtime_cleanup',
+    };
+    report.workdir = workspaceRemoved ? null : ctx.workdir;
     return redactOnlineReport(report, [...ctx.secrets]);
   } finally {
-    // No secrets are retained in the local work directory. The remote GitLab resources are intentionally kept.
+    cleanupTempWorkspace(ctx);
     ctx.secrets.clear();
   }
 }

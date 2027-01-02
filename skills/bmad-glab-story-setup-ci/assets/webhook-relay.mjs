@@ -15,6 +15,17 @@ function tokenMatches(headers, secret) {
   return Boolean(secret) && safeEqual(supplied, secret);
 }
 
+function positiveIssueIid(value) {
+  if (typeof value === 'number') {
+    return Number.isSafeInteger(value) && value > 0 ? value : null;
+  }
+  if (typeof value !== 'string') return null;
+  const normalized = value.trim();
+  if (!/^[1-9]\d*$/.test(normalized)) return null;
+  const parsed = Number(normalized);
+  return Number.isSafeInteger(parsed) && parsed > 0 ? parsed : null;
+}
+
 export function validateWebhook({ headers, payload, secret, allowedProjects }) {
   if (!tokenMatches(headers, secret)) return { ok: false, status: 401, reason: 'invalid_token' };
   if (!payload || typeof payload !== 'object')
@@ -31,8 +42,9 @@ export function validateWebhook({ headers, payload, secret, allowedProjects }) {
     return { ok: false, status: 400, reason: 'issue_note_required' };
   }
   // GitLab issue hooks put IID on object_attributes; note hooks include issue.
-  const issueIid =
-    Number(payload.issue?.iid ?? payload.object_attributes?.iid ?? payload.issue_iid ?? 0) || null;
+  const issueIid = positiveIssueIid(
+    payload.issue?.iid ?? payload.object_attributes?.iid ?? payload.issue_iid,
+  );
   if (!issueIid) return { ok: false, status: 400, reason: 'missing_issue_iid' };
   const action = payload.object_attributes?.action ?? payload.action ?? '';
   return {

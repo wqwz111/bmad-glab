@@ -65,6 +65,26 @@ describe('host, packaging and release checks', () => {
     expect(report.authorization.tag).toBe('maintainer_explicit');
     expect(report.release_checklist.join(' ')).toContain('不会创建 tag');
   });
+
+  it('keeps the Story 5.1 TEA gate in the required release commands', async () => {
+    const commands = [];
+    const report = await runReleaseCheck({
+      repoRoot: REPO_ROOT,
+      targetVersion: '0.1.0',
+      runRequiredChecks: true,
+      requireClean: false,
+      runner: async (command, args) => {
+        const rendered = [command, ...args].join(' ');
+        commands.push(rendered);
+        return { command: rendered, ok: true, exit_code: 0, stdout: '' };
+      },
+    });
+    expect(report.ok).toBe(true);
+    const teaGate = commands.find((command) => command.includes('validate-tea-gate.mjs'));
+    expect(teaGate).toContain('--story 5.1');
+    expect(teaGate).toContain('--run-key story-5.1');
+    expect(teaGate).not.toContain('--story 4.3');
+  });
 });
 
 describe('webhook relay boundary', () => {
@@ -139,6 +159,37 @@ describe('webhook relay boundary', () => {
         allowedProjects: ['platform/issue-tracker'],
       }),
     ).toMatchObject({ ok: true, status: 202, event: { kind: 'note', issue_iid: 13 } });
+  });
+
+  it('rejects non-positive, fractional, boolean, array and malformed IID values', () => {
+    for (const iid of [0, -1, 1.5, true, false, [], ['13'], {}, '0', '-1', '1.5', 'abc', '01']) {
+      expect(
+        validateWebhook({
+          headers: { 'x-gitlab-token': 'secret' },
+          payload: {
+            object_kind: 'issue',
+            project: { path_with_namespace: 'platform/issue-tracker' },
+            object_attributes: { iid, action: 'update' },
+          },
+          secret: 'secret',
+          allowedProjects: ['platform/issue-tracker'],
+        }),
+        `expected IID ${JSON.stringify(iid)} to be rejected`,
+      ).toMatchObject({ ok: false, status: 400, reason: 'missing_issue_iid' });
+    }
+    expect(
+      validateWebhook({
+        headers: { 'x-gitlab-token': 'secret' },
+        payload: {
+          object_kind: 'issue',
+          project: { path_with_namespace: 'platform/issue-tracker' },
+          issue_iid: '13',
+          object_attributes: { action: 'update' },
+        },
+        secret: 'secret',
+        allowedProjects: ['platform/issue-tracker'],
+      }),
+    ).toMatchObject({ ok: true, status: 202, event: { issue_iid: 13 } });
   });
 
   it('triggers a pipeline with only event variables and serves HTTP webhook requests', async () => {
