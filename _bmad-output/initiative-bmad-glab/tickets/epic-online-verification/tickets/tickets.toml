@@ -50,6 +50,18 @@ references = ["docs/development/testing.md", "_bmad-output/gitlab-online-verific
 refine = true
 
 [[entry]]
+id = 6
+type = "bug"
+title = "收口真实在线 smoke 评审发现的安全守卫与清理缺陷"
+description = "修复受保护变量探针、Colab 子进程执行、webhook/模型 fail-closed、sync token 正向写、MR head 断言、Sync mirror、临时工作区与 relay 清理、blocked-by 分类、进程组超时与 webhook IID 校验等评审缺陷。"
+verify = "新增 RED→GREEN 离线契约测试并重新执行最终真实 GitLab 在线 smoke；检查状态均为 passed/not_verified、无密钥泄漏、清理状态可审计。"
+okrs = ["OKR-6"]
+invariants = ["INV-1", "INV-2", "INV-3", "INV-4", "INV-5"]
+risk = "high"
+references = ["_bmad-output/test-artifacts/online/gitlab-smoke-report.json"]
+refine = true
+
+[[entry]]
 id = 4
 type = "bug"
 title = "修复 GitLab Runner 注入 insteadOf/extraHeader 时 CI PAT 推送被 CI_JOB_TOKEN 覆盖"
