@@ -14,7 +14,7 @@ admitted_at: "2027-01-02T00:14:51.000Z"
 admitted_from_hash: "sha256:e12637452970a1de20532a1ebf662211e794a846f5891cab5d876401ddadd489"
 issue_repo: "wqwz111/bmad-glab"
 assignee: "wqwz111"
-tracker_status: in-progress
+tracker_status: done
 ---
 
 # 修复在线 smoke 报告聚合覆盖检查状态导致证据失真
