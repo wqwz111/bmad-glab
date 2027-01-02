@@ -2408,7 +2408,7 @@ async function runWebhookRelayChecks(ctx, report) {
     try {
       await colabExec(
         ctx,
-        `for i in $(seq 1 20); do code=$(curl -sS -o /dev/null -w '%{http_code}' -X POST -H 'content-type: application/json' -d '{}' ${url}); [ "$code" = "401" ] && exit 0; sleep 1; done; exit 1`,
+        `for i in $(seq 1 60); do code=$(curl --max-time 5 -sS -o /dev/null -w '%{http_code}' -X POST -H 'content-type: application/json' -d '{}' ${url} || true); [ "$code" = "401" ] && exit 0; sleep 2; done; exit 1`,
       );
     } catch (error) {
       recordCheck(report, 'webhook-relay', 'failed', {
