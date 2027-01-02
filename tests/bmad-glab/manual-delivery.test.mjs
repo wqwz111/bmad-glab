@@ -275,6 +275,44 @@ describe('Story Open MR and MR Check', () => {
     ).toHaveLength(1);
   });
 
+  it('retries MR creation when GitLab briefly cannot see the just-pushed source branch', () => {
+    const fixture = createTempProject();
+    const tea = teaRoot();
+    git(fixture.root, 'checkout', '-b', 'story/1.1-demo');
+    writeTeaGate(fixture.root, git(fixture.root, 'rev-parse', 'HEAD'));
+    const wrapperDir = mkdtempSync(path.join(tmpdir(), 'glab-race-'));
+    const marker = path.join(wrapperDir, 'failed-once');
+    const wrapper = path.join(wrapperDir, 'glab');
+    writeFileSync(
+      wrapper,
+      [
+        '#!/bin/sh',
+        'case "$*" in',
+        '  *api*POST*merge_requests*)',
+        `    if [ ! -f '${marker}' ]; then`,
+        `      : > '${marker}'`,
+        "      echo 'glab: map[message:map[source_branch:[does not exist]]]' >&2",
+        '      exit 1',
+        '    fi',
+        '    ;;',
+        'esac',
+        `exec '${path.join(fixture.glab.bin, 'glab')}' "$@"`,
+        '',
+      ].join('\n'),
+      { mode: 0o755 },
+    );
+    chmodSync(wrapper, 0o755);
+    const result = run(
+      SCRIPTS.openMr,
+      fixture,
+      ['--project-root', fixture.root, '--ticket', '1.1', '--tea-root', tea],
+      { PATH: `${wrapperDir}${path.delimiter}${fixture.glab.env.PATH}` },
+    );
+    expect(result.status, result.stderr || result.stdout).toBe(0);
+    expect(JSON.parse(result.stdout).mr.iid).toBe(1);
+    expect(readFileSync(marker, 'utf8')).toBe('');
+  });
+
   it('uses a cross-project closing reference on the same host', () => {
     const fixture = createTempProject({ crossProject: true });
     const tea = teaRoot();

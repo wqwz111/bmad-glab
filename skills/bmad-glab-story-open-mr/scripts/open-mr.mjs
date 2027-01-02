@@ -84,6 +84,28 @@ function pushTarget(context, env) {
   return target.toString();
 }
 
+async function createMergeRequestWithRetry(
+  project,
+  payload,
+  options,
+  { attempts = 5, delayMs = 1000 } = {},
+) {
+  let lastError;
+  for (let attempt = 1; attempt <= attempts; attempt += 1) {
+    try {
+      return await createMergeRequest(project, payload, options);
+    } catch (error) {
+      lastError = error;
+      const transient = /source_branch.*does not exist|does not exist/i.test(
+        String(error.message ?? ''),
+      );
+      if (!transient || attempt === attempts) throw error;
+      await new Promise((resolve) => setTimeout(resolve, delayMs));
+    }
+  }
+  throw lastError;
+}
+
 export async function openMergeRequest(argv = process.argv.slice(2)) {
   const options = parseArgs(argv);
   if (options.help) {
@@ -305,7 +327,7 @@ export async function openMergeRequest(argv = process.argv.slice(2)) {
     ? await updateMergeRequest(context.code_project, existing.iid, payload, {
         cwd: context.project_root,
       })
-    : await createMergeRequest(
+    : await createMergeRequestWithRetry(
         context.code_project,
         {
           source_branch: branch,
