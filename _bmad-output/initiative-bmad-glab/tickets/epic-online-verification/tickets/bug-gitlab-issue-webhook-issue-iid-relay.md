@@ -14,7 +14,7 @@ admitted_at: "2027-01-01T23:14:34.561Z"
 admitted_from_hash: "sha256:e8f689fb394b65d2ffac0ab866d25e610bb871c2263a00c93d65d56fa12c11d1"
 issue_repo: "wqwz111/bmad-glab"
 assignee: "wqwz111"
-tracker_status: in-progress
+tracker_status: done
 ---
 
 # 修复 GitLab issue webhook 事件缺少 issue.iid 时 relay 误拒
