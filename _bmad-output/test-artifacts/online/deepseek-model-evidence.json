@@ -1,14 +1,17 @@
 {
   "issue": 12,
-  "successful_run": {
-    "run_started_at": "2027-01-01T23:21:34.080Z",
-    "run_finished_at": "2027-01-01T23:31:23.167Z",
+  "note": "Only product-model attempts preserved in repository evidence are counted; provider billing details were not exposed or stored.",
+  "recorded_attempts": {
+    "product_triage": 7,
+    "direct_provider_probe": 1
+  },
+  "latest_successful_run": {
+    "run_started_at": "2027-01-02T01:26:58.358Z",
+    "run_finished_at": "2027-01-02T01:38:06.859Z",
     "check": {
-      "name": "model-provider",
-      "status": "passed",
       "provider": "deepseek",
       "model": "deepseek-flash",
-      "duration_ms": 4733,
+      "duration_ms": 3791,
       "issue_iid": 12,
       "candidate": true,
       "proposal": {
@@ -17,27 +20,151 @@
         "evidence": "hash-present"
       },
       "writeback_ok": true,
-      "key_absent": true
-    }
-  },
-  "malformed_response_run": {
-    "run_started_at": "2027-01-01T23:37:10.484Z",
-    "run_finished_at": "2027-01-01T23:47:46.416Z",
-    "check": {
+      "key_absent": true,
       "name": "model-provider",
-      "status": "not_verified",
-      "reason": "real_model_call_failed",
-      "analyze_exit": 1,
-      "failures": [
-        {
-          "issue_iid": 12,
-          "failure_kind": "model_failed",
-          "message": "Unexpected non-whitespace character after JSON at position 17 (line 1 column 18)"
-        }
-      ],
-      "key_absent": true
+      "status": "passed"
     }
   },
+  "successful_runs": [
+    {
+      "run_started_at": "2027-01-01T23:21:34.080Z",
+      "run_finished_at": "2027-01-01T23:31:23.167Z",
+      "check": {
+        "name": "model-provider",
+        "status": "passed",
+        "provider": "deepseek",
+        "model": "deepseek-flash",
+        "duration_ms": 4733,
+        "issue_iid": 12,
+        "candidate": true,
+        "proposal": {
+          "kind": "bug",
+          "title": "[Bug] Unclassified online feedback for real model triage",
+          "evidence": "hash-present"
+        },
+        "writeback_ok": true,
+        "key_absent": true
+      }
+    },
+    {
+      "run_started_at": "2027-01-02T00:16:10.760Z",
+      "run_finished_at": "2027-01-02T00:26:58.522Z",
+      "check": {
+        "provider": "deepseek",
+        "model": "deepseek-flash",
+        "duration_ms": 5950,
+        "issue_iid": 12,
+        "candidate": true,
+        "proposal": {
+          "kind": "bug",
+          "title": "[Bug] 未标注类型的在线反馈在真实模型分诊下未产出 bug 类型 proposal",
+          "evidence": "hash-present"
+        },
+        "writeback_ok": true,
+        "key_absent": true,
+        "name": "model-provider",
+        "status": "passed"
+      }
+    },
+    {
+      "run_started_at": "2027-01-02T00:52:49.760Z",
+      "run_finished_at": "2027-01-02T01:03:15.796Z",
+      "check": {
+        "provider": "deepseek",
+        "model": "deepseek-flash",
+        "duration_ms": 5988,
+        "issue_iid": 12,
+        "candidate": true,
+        "proposal": {
+          "kind": "bug",
+          "title": "在线反馈缺少类型标签时分诊未生成 bug 类型 proposal",
+          "evidence": "hash-present"
+        },
+        "writeback_ok": true,
+        "key_absent": true,
+        "name": "model-provider",
+        "status": "passed"
+      }
+    },
+    {
+      "run_started_at": "2027-01-02T01:03:48.471Z",
+      "run_finished_at": "2027-01-02T01:14:39.946Z",
+      "check": {
+        "provider": "deepseek",
+        "model": "deepseek-flash",
+        "duration_ms": 4874,
+        "issue_iid": 12,
+        "candidate": true,
+        "proposal": {
+          "kind": "bug",
+          "title": "[Bug] Unclassified online feedback for real model triage",
+          "evidence": "hash-present"
+        },
+        "writeback_ok": true,
+        "key_absent": true,
+        "name": "model-provider",
+        "status": "passed"
+      }
+    },
+    {
+      "run_started_at": "2027-01-02T01:26:58.358Z",
+      "run_finished_at": "2027-01-02T01:38:06.859Z",
+      "check": {
+        "provider": "deepseek",
+        "model": "deepseek-flash",
+        "duration_ms": 3791,
+        "issue_iid": 12,
+        "candidate": true,
+        "proposal": {
+          "kind": "bug",
+          "title": "[Bug] Unclassified online feedback for real model triage",
+          "evidence": "hash-present"
+        },
+        "writeback_ok": true,
+        "key_absent": true,
+        "name": "model-provider",
+        "status": "passed"
+      }
+    }
+  ],
+  "malformed_response_runs": [
+    {
+      "run_started_at": "2027-01-01T23:37:10.484Z",
+      "run_finished_at": "2027-01-01T23:47:46.416Z",
+      "check": {
+        "name": "model-provider",
+        "status": "not_verified",
+        "reason": "real_model_call_failed",
+        "analyze_exit": 1,
+        "failures": [
+          {
+            "issue_iid": 12,
+            "failure_kind": "model_failed",
+            "message": "Unexpected non-whitespace character after JSON at position 17 (line 1 column 18)"
+          }
+        ],
+        "key_absent": true
+      }
+    },
+    {
+      "run_started_at": "2027-01-02T00:03:14.097Z",
+      "run_finished_at": "2027-01-02T00:13:49.375Z",
+      "check": {
+        "name": "model-provider",
+        "status": "not_verified",
+        "reason": "real_model_call_failed",
+        "analyze_exit": 1,
+        "failures": [
+          {
+            "issue_iid": 12,
+            "failure_kind": "model_failed",
+            "message": "Unexpected non-whitespace character after JSON at position 41 (line 1 column 42)"
+          }
+        ],
+        "key_absent": true
+      }
+    }
+  ],
   "direct_provider_probe": {
     "endpoint": "https://api.deepseek.com/responses",
     "model": "deepseek-flash",
@@ -46,8 +173,9 @@
     "note": "Minimal probe used for provider feasibility before product-level triage test."
   },
   "isolation_failure_check": {
+    "exit": 2,
     "name": "model-isolation-failure",
-    "status": "passed",
-    "exit": 2
-  }
+    "status": "passed"
+  },
+  "final_report": "_bmad-output/test-artifacts/online/gitlab-smoke-report.json"
 }

@@ -1,0 +1,309 @@
+{
+  "schema_version": 1,
+  "ok": false,
+  "status": "failed",
+  "started_at": "2027-01-02T00:36:23.320Z",
+  "finished_at": "2027-01-02T00:37:56.979Z",
+  "gitlab": {
+    "host": "orlando-explaining-vitamins-hollywood.trycloudflare.com",
+    "version": "19.7.0",
+    "revision": "cbde02dd50b",
+    "enterprise": false,
+    "plan": "free"
+  },
+  "stages": [
+    "preflight",
+    "resources",
+    "token-isolation",
+    "control-plane",
+    "runner",
+    "pipeline-states",
+    "cross-project-mr",
+    "merged-proof",
+    "sync",
+    "content-sync",
+    "autopilot-guards",
+    "triggers",
+    "model-provider",
+    "opencode-v2"
+  ],
+  "checks": [
+    {
+      "glab": "glab 1.141.0 (891223a45)",
+      "root_user": "root",
+      "is_admin": true,
+      "name": "preflight",
+      "status": "passed"
+    },
+    {
+      "issue_token_read_issue": true,
+      "issue_token_code_project_status": 404,
+      "issue_token_code_project_denied": true,
+      "code_token_read_code": true,
+      "code_token_issue_project_status": 404,
+      "code_token_issue_project_denied": true,
+      "sync_token_api_status": 403,
+      "sync_token_api_denied": true,
+      "sync_token_push_status": 0,
+      "sync_token_push_ok": true,
+      "sync_token_probe_cleaned": true,
+      "name": "token-isolation",
+      "status": "passed"
+    },
+    {
+      "issue_project": "bmad-glab-online-mydoycnt/planning/issues",
+      "code_project": "bmad-glab-online-mydoycnt/delivery/code",
+      "same_host": true,
+      "same_project": false,
+      "closing_reference": "Closes bmad-glab-online-mydoycnt/planning/issues#4",
+      "name": "nested-namespace-resolution",
+      "status": "passed"
+    },
+    {
+      "found_issue": 4,
+      "in_progress_labels": [
+        "in-progress",
+        "story"
+      ],
+      "review_labels": [
+        "review",
+        "story"
+      ],
+      "done_verified": {
+        "state": "closed",
+        "labels": [
+          "story"
+        ]
+      },
+      "dropped_labels": [
+        "dropped",
+        "story"
+      ],
+      "milestone": "Online Smoke M1",
+      "name": "labels-milestones-status-mapping",
+      "status": "passed"
+    },
+    {
+      "link_types": [
+        "relates_to"
+      ],
+      "issue_iid": 3,
+      "name": "issue-links-parent",
+      "status": "passed"
+    },
+    {
+      "http_error": "glab: HTTP 400",
+      "api_status": 400,
+      "api_error": "link_type does not have a valid value",
+      "note": "产品按契约 fail-closed，没有退化为 relates_to；单元测试覆盖受支持实例上的 link_type 请求。",
+      "name": "issue-links-blocked-by",
+      "status": "not_verified",
+      "reason": "gitlab_ce_free_rejected_blocking_link"
+    },
+    {
+      "error": "glab: HTTP 400",
+      "unexpected_link_absent": true,
+      "name": "issue-links-blocked-by-fail-closed",
+      "status": "passed"
+    },
+    {
+      "state": "closed",
+      "mapped_state": "done",
+      "name": "closed-dropped-mapping",
+      "status": "passed"
+    },
+    {
+      "mirror_exit": 0,
+      "name": "story-store-mirror",
+      "status": "passed"
+    },
+    {
+      "message": "Runtime platform \u001b[0;m arch\u001b[0;m=amd64 os\u001b[0;m=linux pid\u001b[0;m=116639 revision\u001b[0;m=9436a8e2 version\u001b[0;m=19.7.0 Running in system-mode. \u001b[0;m \u001b[0;m Created missing unique system ID \u001b[0;m system_id\u001b[0;m=s_70261b311033 Verifying runner... is valid \u001b[0;m correlation_id\u001b[0;m=01MB9X9SANZ6EC6NYKHARMTGNN runner\u001b[0;m=Cb9FtGHS6 runner_name\u001b[0;m=bmad-glab-online-mydoycnt-runner Runner registered successfully. Feel free to start it, but if it's running already the config should be automatically reloaded! \u001b[0;m Configuration (with the authentication token) was saved in \"/root/.gitlab-runner-bmad-glab-online-mydoycnt-runner/config.toml\"\u001b[0;m /root/bmad-glab-online-helper.sh: line 34: token_file: unbound variable",
+      "name": "colab_exec_failed",
+      "status": "failed"
+    }
+  ],
+  "limitations": [
+    {
+      "http_error": "glab: HTTP 400",
+      "api_status": 400,
+      "api_error": "link_type does not have a valid value",
+      "note": "产品按契约 fail-closed，没有退化为 relates_to；单元测试覆盖受支持实例上的 link_type 请求。",
+      "name": "issue-links-blocked-by",
+      "reason": "gitlab_ce_free_rejected_blocking_link"
+    }
+  ],
+  "resources": {
+    "group": {
+      "id": 128,
+      "path": "bmad-glab-online-mydoycnt",
+      "web_url": "https://orlando-explaining-vitamins-hollywood.trycloudflare.com/groups/bmad-glab-online-mydoycnt"
+    },
+    "subgroups": {
+      "planning": {
+        "id": 129,
+        "path": "bmad-glab-online-mydoycnt/planning"
+      },
+      "delivery": {
+        "id": 130,
+        "path": "bmad-glab-online-mydoycnt/delivery"
+      }
+    },
+    "projects": {
+      "issue": {
+        "id": 29,
+        "path": "bmad-glab-online-mydoycnt/planning/issues",
+        "url": "https://orlando-explaining-vitamins-hollywood.trycloudflare.com/bmad-glab-online-mydoycnt/planning/issues"
+      },
+      "code": {
+        "id": 30,
+        "path": "bmad-glab-online-mydoycnt/delivery/code",
+        "url": "https://orlando-explaining-vitamins-hollywood.trycloudflare.com/bmad-glab-online-mydoycnt/delivery/code",
+        "default_branch": "main"
+      }
+    },
+    "developer_user": {
+      "id": 61,
+      "username": "bmad-online-dev-mydoycnt",
+      "access_level": 30
+    },
+    "tokens": {
+      "issue": {
+        "id": 60,
+        "name": "bmad-glab-online-mydoycnt-issue",
+        "scopes": [
+          "api"
+        ],
+        "access_level": 40,
+        "expires_at": "2027-01-09",
+        "scope": "project",
+        "scope_id": 29
+      },
+      "code": {
+        "id": 61,
+        "name": "bmad-glab-online-mydoycnt-code",
+        "scopes": [
+          "api",
+          "write_repository"
+        ],
+        "access_level": 40,
+        "expires_at": "2027-01-09",
+        "scope": "project",
+        "scope_id": 30
+      },
+      "sync": {
+        "id": 62,
+        "name": "bmad-glab-online-mydoycnt-sync",
+        "scopes": [
+          "write_repository"
+        ],
+        "access_level": 40,
+        "expires_at": "2027-01-09",
+        "scope": "group",
+        "scope_id": 128
+      },
+      "developer": {
+        "kind": "personal_access_token",
+        "user_id": 61,
+        "scopes": [
+          "api",
+          "write_repository"
+        ]
+      }
+    },
+    "ci_variables": [
+      {
+        "key": "SMOKE_PROTECTED_VAR",
+        "protected": true,
+        "masked": true
+      },
+      {
+        "key": "SMOKE_PUBLIC_VAR",
+        "protected": false,
+        "masked": false
+      },
+      {
+        "key": "SMOKE_PUSH_TOKEN",
+        "protected": false,
+        "masked": true
+      }
+    ],
+    "milestone": {
+      "id": 15,
+      "iid": 1,
+      "title": "Online Smoke M1",
+      "url": "https://orlando-explaining-vitamins-hollywood.trycloudflare.com/bmad-glab-online-mydoycnt/planning/issues/-/milestones/1"
+    },
+    "issues": {
+      "epic": {
+        "iid": 1,
+        "url": "https://orlando-explaining-vitamins-hollywood.trycloudflare.com/bmad-glab-online-mydoycnt/planning/issues/-/work_items/1"
+      },
+      "blocker": {
+        "iid": 2,
+        "url": "https://orlando-explaining-vitamins-hollywood.trycloudflare.com/bmad-glab-online-mydoycnt/planning/issues/-/work_items/2"
+      },
+      "link_target": {
+        "iid": 3,
+        "url": "https://orlando-explaining-vitamins-hollywood.trycloudflare.com/bmad-glab-online-mydoycnt/planning/issues/-/work_items/3"
+      },
+      "primary": {
+        "iid": 4,
+        "url": "https://orlando-explaining-vitamins-hollywood.trycloudflare.com/bmad-glab-online-mydoycnt/planning/issues/-/work_items/4"
+      },
+      "closed_no_mr": {
+        "iid": 5,
+        "url": "https://orlando-explaining-vitamins-hollywood.trycloudflare.com/bmad-glab-online-mydoycnt/planning/issues/-/work_items/5"
+      },
+      "content_sync": {
+        "iid": 6,
+        "url": "https://orlando-explaining-vitamins-hollywood.trycloudflare.com/bmad-glab-online-mydoycnt/planning/issues/-/work_items/6"
+      },
+      "materialize": {
+        "iid": 7,
+        "url": "https://orlando-explaining-vitamins-hollywood.trycloudflare.com/bmad-glab-online-mydoycnt/planning/issues/-/work_items/7"
+      },
+      "developer_guard": {
+        "iid": 8,
+        "url": "https://orlando-explaining-vitamins-hollywood.trycloudflare.com/bmad-glab-online-mydoycnt/planning/issues/-/work_items/8"
+      },
+      "failed_pipeline_guard": {
+        "iid": 9,
+        "url": "https://orlando-explaining-vitamins-hollywood.trycloudflare.com/bmad-glab-online-mydoycnt/planning/issues/-/work_items/9"
+      },
+      "lease": {
+        "iid": 10,
+        "url": "https://orlando-explaining-vitamins-hollywood.trycloudflare.com/bmad-glab-online-mydoycnt/planning/issues/-/work_items/10"
+      },
+      "hitl": {
+        "iid": 11,
+        "url": "https://orlando-explaining-vitamins-hollywood.trycloudflare.com/bmad-glab-online-mydoycnt/planning/issues/-/work_items/11"
+      },
+      "triage": {
+        "iid": 12,
+        "url": "https://orlando-explaining-vitamins-hollywood.trycloudflare.com/bmad-glab-online-mydoycnt/planning/issues/-/work_items/12"
+      },
+      "webhook": {
+        "iid": 13,
+        "url": "https://orlando-explaining-vitamins-hollywood.trycloudflare.com/bmad-glab-online-mydoycnt/planning/issues/-/work_items/13"
+      }
+    },
+    "code_initial_commit": "0f33ef4b47138e0c5715bcc9d29cda1fbaf59eec",
+    "runner": {
+      "id": 13,
+      "description": "bmad-glab-online-mydoycnt-runner",
+      "tags": [
+        "bmad-online"
+      ]
+    },
+    "cleanup": {
+      "local_temp_workspace": "removed",
+      "gitlab_resources": "retained_temporary",
+      "main_cloudflared": "retained",
+      "webhook_relay": "see_webhook_runtime_cleanup",
+      "webhook_tunnel": "see_webhook_runtime_cleanup"
+    }
+  },
+  "temp_workspace_removed": true,
+  "workdir": null
+}

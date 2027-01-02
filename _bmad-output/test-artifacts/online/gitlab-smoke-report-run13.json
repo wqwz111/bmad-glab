@@ -1,0 +1,686 @@
+{
+  "schema_version": 1,
+  "ok": true,
+  "status": "passed_with_limitations",
+  "started_at": "2027-01-02T00:03:14.097Z",
+  "finished_at": "2027-01-02T00:13:49.375Z",
+  "gitlab": {
+    "host": "orlando-explaining-vitamins-hollywood.trycloudflare.com",
+    "version": "19.7.0",
+    "revision": "cbde02dd50b",
+    "enterprise": false,
+    "plan": "free"
+  },
+  "stages": [
+    "preflight",
+    "resources",
+    "token-isolation",
+    "control-plane",
+    "runner",
+    "pipeline-states",
+    "cross-project-mr",
+    "merged-proof",
+    "sync",
+    "content-sync",
+    "autopilot-guards",
+    "triggers",
+    "model-provider",
+    "opencode-v2"
+  ],
+  "checks": [
+    {
+      "name": "preflight",
+      "status": "passed",
+      "glab": "glab 1.141.0 (891223a45)",
+      "root_user": "root",
+      "is_admin": true
+    },
+    {
+      "name": "token-isolation",
+      "status": "passed",
+      "issue_token_read_issue": true,
+      "issue_token_code_project_status": 404,
+      "issue_token_code_project_denied": true,
+      "code_token_read_code": true,
+      "code_token_issue_project_status": 404,
+      "code_token_issue_project_denied": true,
+      "sync_token_api_status": 403,
+      "sync_token_api_denied": true
+    },
+    {
+      "name": "nested-namespace-resolution",
+      "status": "passed",
+      "issue_project": "bmad-glab-online-mydnrprl/planning/issues",
+      "code_project": "bmad-glab-online-mydnrprl/delivery/code",
+      "same_host": true,
+      "same_project": false,
+      "closing_reference": "Closes bmad-glab-online-mydnrprl/planning/issues#4"
+    },
+    {
+      "name": "labels-milestones-status-mapping",
+      "status": "passed",
+      "found_issue": 4,
+      "in_progress_labels": [
+        "in-progress",
+        "story"
+      ],
+      "review_labels": [
+        "review",
+        "story"
+      ],
+      "done_verified": {
+        "state": "closed",
+        "labels": [
+          "story"
+        ]
+      },
+      "dropped_labels": [
+        "dropped",
+        "story"
+      ],
+      "milestone": "Online Smoke M1"
+    },
+    {
+      "name": "issue-links-parent",
+      "status": "passed",
+      "link_types": [
+        "relates_to"
+      ],
+      "issue_iid": 3
+    },
+    {
+      "name": "issue-links-blocked-by",
+      "status": "not_verified",
+      "reason": "gitlab_ce_free_rejected_blocking_link",
+      "http_error": "glab: HTTP 400",
+      "api_status": 400,
+      "note": "产品按契约 fail-closed，没有退化为 relates_to；单元测试覆盖受支持实例上的 link_type 请求。"
+    },
+    {
+      "name": "issue-links-blocked-by-fail-closed",
+      "status": "passed",
+      "error": "glab: HTTP 400",
+      "unexpected_link_absent": true
+    },
+    {
+      "name": "closed-dropped-mapping",
+      "status": "passed",
+      "state": "closed",
+      "mapped_state": "done"
+    },
+    {
+      "name": "story-store-mirror",
+      "status": "passed",
+      "mirror_exit": 0
+    },
+    {
+      "name": "runner-online",
+      "status": "online",
+      "runner_id": 11,
+      "install_ms": 2114,
+      "colab_pid": "99327"
+    },
+    {
+      "name": "pipeline-main-green",
+      "status": "success",
+      "pipeline_id": 98,
+      "source": "push",
+      "protected_var_present": true,
+      "public_var_present": true
+    },
+    {
+      "name": "pipeline-protected-variables",
+      "status": "success",
+      "pipeline_id": 99,
+      "protected_var_present": false,
+      "public_var_present": true
+    },
+    {
+      "name": "cross-project-mr",
+      "status": "passed",
+      "mr_iid": 1,
+      "head_sha": "683298d0f272adc65541f69fc130f1faf22ad9fd",
+      "closing_reference": "Closes bmad-glab-online-mydnrprl/planning/issues#4",
+      "updated_title": "[Story 1.1] Online primary MR (updated)"
+    },
+    {
+      "name": "mr-head-assertion",
+      "status": "passed",
+      "wrong_head_exit": 2,
+      "error": "local_head_mismatch"
+    },
+    {
+      "name": "merge-sha-guard",
+      "status": "passed",
+      "http_status": 409,
+      "mr_state_after": "opened",
+      "expected_head": "683298d0f272adc65541f69fc130f1faf22ad9fd"
+    },
+    {
+      "name": "autopilot-guard-matrix",
+      "status": "passed",
+      "green_ok": true,
+      "author_role": "maintainer",
+      "changed_paths": [
+        "smoke/primary.txt"
+      ],
+      "wrong_head_errors": [
+        "mr_head_changed"
+      ],
+      "path_errors": [
+        "path_guard:forbidden_path"
+      ]
+    },
+    {
+      "name": "autopilot-trusted-author-guard",
+      "status": "passed",
+      "mr_iid": 2,
+      "author_id": 53,
+      "reasons": [
+        "author_not_trusted"
+      ],
+      "mr_state": "opened"
+    },
+    {
+      "name": "pipeline-state-failed",
+      "status": "passed",
+      "mr_iid": 3,
+      "pipeline_id": 105,
+      "state": "failed",
+      "guard_errors": [
+        "ci_not_green:failed"
+      ]
+    },
+    {
+      "name": "pipeline-state-pending-timeout",
+      "status": "passed",
+      "mr_iid": 4,
+      "pipeline_id": 107,
+      "pending_state": "pending",
+      "wait_state": "timeout"
+    },
+    {
+      "name": "pipeline-state-no-checks",
+      "status": "passed",
+      "mr_iid": 5,
+      "state": "no-checks",
+      "reason": "no_jobs"
+    },
+    {
+      "name": "runner-project-access-token-push",
+      "status": "passed",
+      "pipeline_id": 109,
+      "pipeline_status": "success",
+      "pushed_branch_present": true,
+      "token_length_in_job": 53
+    },
+    {
+      "name": "runner-ci-job-token-push",
+      "status": "not_verified",
+      "reason": "gitlab_policy_rejected_ci_job_token_push",
+      "pipeline_id": 110,
+      "pipeline_status": "success",
+      "pushed_branch_present": false
+    },
+    {
+      "name": "autopilot-path-guard",
+      "status": "passed",
+      "exit": 1,
+      "error": null,
+      "message": null,
+      "run_status": "blocked",
+      "runs": [
+        {
+          "issue_iid": 4,
+          "status": "blocked",
+          "stage": "merge_guard",
+          "reasons": [
+            "path_guard:forbidden_path"
+          ],
+          "mr_iid": 1
+        }
+      ],
+      "issue_labels_after": [
+        "review",
+        "risk:high",
+        "story"
+      ],
+      "note_markers": [
+        "<!-- bmad-glab:lease id=f1b5dcb15de95b9f8f739725 actor=bmad-glab expires=2027-01-02T03:07:20.702Z -->",
+        "<!-- bmad-glab:failed kind=merge_guard attempt=1 message=path_guard:forbidden_path -->",
+        "<!-- bmad-glab:lease-ended id=f1b5dcb15de95b9f8f739725 outcome=merge_guard -->"
+      ],
+      "reasons": [
+        "path_guard:forbidden_path"
+      ],
+      "mr_state": "opened"
+    },
+    {
+      "name": "autopilot-auto-merge-and-proof",
+      "status": "passed",
+      "consume_status": "done",
+      "mr_state": "merged",
+      "merge_commit_sha": "755a7bec9a0a739a5db5f33264ba88d91fbf6e7b",
+      "issue_state": "closed",
+      "proof": {
+        "verified": true,
+        "mr_iid": 1,
+        "mr_url": "https://orlando-explaining-vitamins-hollywood.trycloudflare.com/bmad-glab-online-mydnrprl/delivery/code/-/merge_requests/1",
+        "source_branch": "story/1.1",
+        "head_sha": "683298d0f272adc65541f69fc130f1faf22ad9fd",
+        "target_branch": "main"
+      }
+    },
+    {
+      "name": "merged-proof-close-freshness",
+      "status": "passed",
+      "stale_proof": {
+        "verified": false,
+        "reason": "no_merged_closing_mr"
+      },
+      "real_merged_at": "2027-01-02T00:08:28.756Z"
+    },
+    {
+      "name": "story-sync-proof-and-decision",
+      "status": "passed",
+      "mirrored_done": true,
+      "needs_decision": true,
+      "decisions": [
+        {
+          "ref": "1.2",
+          "issue": 5,
+          "reason": "needs_decision",
+          "proof_reason": "no_merged_closing_mr",
+          "action": "use --accept-closed only after explicit human approval"
+        }
+      ]
+    },
+    {
+      "name": "story-sync-mirror",
+      "status": "passed",
+      "mirror_changed_files": [
+        "_bmad-output/initiative-online/tickets/epic-online/tickets/story-content.md",
+        "_bmad-output/initiative-online/tickets/epic-online/tickets/story-developer.md",
+        "_bmad-output/initiative-online/tickets/epic-online/tickets/story-failed.md",
+        "_bmad-output/initiative-online/tickets/epic-online/tickets/story-hitl.md",
+        "_bmad-output/initiative-online/tickets/epic-online/tickets/story-lease.md",
+        "_bmad-output/initiative-online/tickets/epic-online/tickets/story-primary.md"
+      ]
+    },
+    {
+      "name": "content-sync-baseline",
+      "status": "noop"
+    },
+    {
+      "name": "content-sync-update",
+      "status": "passed",
+      "issue_iid": 6,
+      "description_updated": true
+    },
+    {
+      "name": "content-sync-conflict",
+      "status": "passed",
+      "reason": "remote_edited"
+    },
+    {
+      "name": "autopilot-lease",
+      "status": "passed",
+      "issue_iid": 10,
+      "busy_action": "busy",
+      "released_action": "ready"
+    },
+    {
+      "name": "autopilot-assist-hitl-commands",
+      "status": "passed",
+      "no_run_reason": "run_command_required",
+      "untrusted_run_authorized": false,
+      "trusted_run_authorized": true,
+      "pause_action": "pause",
+      "resume_action": "ready"
+    },
+    {
+      "name": "autopilot-hitl-gate",
+      "status": "passed",
+      "issue_iid": 11,
+      "reason": "run_command_required"
+    },
+    {
+      "name": "autopilot-materialize-and-recovery",
+      "status": "passed",
+      "issue_iid": 7,
+      "local_file_exists": true,
+      "markers_present": true,
+      "run_status": "failed",
+      "failure_kind": "model_failed",
+      "labels_after": [
+        "backlog",
+        "risk:high",
+        "story"
+      ],
+      "stub_codex": true
+    },
+    {
+      "name": "pipeline-trigger",
+      "status": "success",
+      "pipeline_id": 112,
+      "source": "trigger"
+    },
+    {
+      "name": "pipeline-schedule",
+      "status": "success",
+      "schedule_id": 4,
+      "pipeline_id": 113,
+      "source": "schedule"
+    },
+    {
+      "name": "model-provider",
+      "status": "not_verified",
+      "reason": "real_model_call_failed",
+      "analyze_exit": 1,
+      "failures": [
+        {
+          "issue_iid": 12,
+          "failure_kind": "model_failed",
+          "message": "Unexpected non-whitespace character after JSON at position 41 (line 1 column 42)"
+        }
+      ],
+      "key_absent": true
+    },
+    {
+      "name": "model-isolation-failure",
+      "status": "passed",
+      "exit": 2
+    },
+    {
+      "name": "opencode-v2-cli",
+      "status": "passed",
+      "version": "opencode v2.6.7",
+      "plugin_list_exit": 0,
+      "plugin_list": "ID VERSION SOURCE bmad-glab local /root/bmad-glab/.opencode/plugins/bmad-glab.js"
+    },
+    {
+      "name": "opencode-v2-ui-load",
+      "status": "passed",
+      "timeout_exit": 124,
+      "plugin_file_loaded": true,
+      "plugin_reconciliation_14": true,
+      "log_excerpt": "\u001b]10;?\u0007\u001b]11;?\u0007\u001bP+q4d73\u001b\\\u001b]99;i=opentui-notifications:p=?;\u001b\\\u001b]1337;Capabilities\u001b\\\u001b]7501;?\u001b\\\u001bP+q524742\u001b\\\u001bP+q5463\u001b\\\u001b_Gi=31337,s=1,v=1,a=q,t=d,f=24;AAAA\u001b\\\u001b]66;w=1; \u001b\\\u001b]66;s=2; \u001b\\ \u001b]22;default\u001b\\\u001b]7501;state=idle:app=opencode\u001b\\\u001b]0;OpenCode\u0007 ▄ █▀▀█ █▀▀█ █▀▀█ █▀▀▄█▀▀▀ █▀▀█ █▀▀█ █▀▀██ █ █ █ █▀▀▀ █ ██ █ █ █ █ █▀▀▀▀▀▀▀ █▀▀▀ ▀▀▀▀ ▀▀▀▀▀▀▀▀ ▀▀▀▀ ▀▀▀▀ ▀▀▀▀┃ ┃ Ask anything… \"What is the tech stack of this project?\" ┃ ┃ ╹▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀/root/bmad-glabshift+tabagentsctrl+pcommands2.6.7\u001b]12;#ffffff\u0007/update to install v2.7.0 Ask anything… \"What is the tech stack of this project?\"┃ ╹▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀/root/bmad-glabshift+tabagentsctrl+pcommands/upd/update tpdate to ine to instal install v2tall v2.7.0v2.7.0.0┃┃┃┃Build·Big PickleOpenCode╹┃┃┃┃Build·Big PickleOpenCode╹┃┃┃┃Build·Big PickleOpenCode╹┃┃..."
+    },
+    {
+      "name": "opencode-v2-human-visual-review",
+      "status": "not_verified",
+      "reason": "optional_manual_visual_review",
+      "manual_step": "cd /root/bmad-glab && opencode --standalone /root/bmad-glab",
+      "note": "自动 TUI 启动与插件加载已验证；人工视觉检查为可选，不影响自动门禁。"
+    },
+    {
+      "name": "webhook-relay",
+      "status": "passed",
+      "hook_id": 4,
+      "tunnel_url": "https://flex-adams-clara-damaged.trycloudflare.com",
+      "relay_pid": "105039",
+      "pipeline_id": 114,
+      "pipeline_source": "trigger",
+      "event_issue_iid_matched": true,
+      "latest_hook_response_status": "202"
+    }
+  ],
+  "limitations": [
+    {
+      "name": "issue-links-blocked-by",
+      "reason": "gitlab_ce_free_rejected_blocking_link",
+      "http_error": "glab: HTTP 400",
+      "api_status": 400,
+      "note": "产品按契约 fail-closed，没有退化为 relates_to；单元测试覆盖受支持实例上的 link_type 请求。"
+    },
+    {
+      "name": "runner-ci-job-token-push",
+      "reason": "gitlab_policy_rejected_ci_job_token_push",
+      "pipeline_id": 110,
+      "pipeline_status": "success",
+      "pushed_branch_present": false
+    },
+    {
+      "name": "model-provider",
+      "reason": "real_model_call_failed",
+      "analyze_exit": 1,
+      "failures": [
+        {
+          "issue_iid": 12,
+          "failure_kind": "model_failed",
+          "message": "Unexpected non-whitespace character after JSON at position 41 (line 1 column 42)"
+        }
+      ],
+      "key_absent": true
+    },
+    {
+      "name": "opencode-v2-human-visual-review",
+      "reason": "optional_manual_visual_review",
+      "manual_step": "cd /root/bmad-glab && opencode --standalone /root/bmad-glab",
+      "note": "自动 TUI 启动与插件加载已验证；人工视觉检查为可选，不影响自动门禁。"
+    }
+  ],
+  "resources": {
+    "group": {
+      "id": 110,
+      "path": "bmad-glab-online-mydnrprl",
+      "web_url": "https://orlando-explaining-vitamins-hollywood.trycloudflare.com/groups/bmad-glab-online-mydnrprl"
+    },
+    "subgroups": {
+      "planning": {
+        "id": 111,
+        "path": "bmad-glab-online-mydnrprl/planning"
+      },
+      "delivery": {
+        "id": 112,
+        "path": "bmad-glab-online-mydnrprl/delivery"
+      }
+    },
+    "projects": {
+      "issue": {
+        "id": 25,
+        "path": "bmad-glab-online-mydnrprl/planning/issues",
+        "url": "https://orlando-explaining-vitamins-hollywood.trycloudflare.com/bmad-glab-online-mydnrprl/planning/issues"
+      },
+      "code": {
+        "id": 26,
+        "path": "bmad-glab-online-mydnrprl/delivery/code",
+        "url": "https://orlando-explaining-vitamins-hollywood.trycloudflare.com/bmad-glab-online-mydnrprl/delivery/code",
+        "default_branch": "main"
+      }
+    },
+    "developer_user": {
+      "id": 53,
+      "username": "bmad-online-dev-mydnrprl",
+      "access_level": 30
+    },
+    "tokens": {
+      "issue": {
+        "id": 52,
+        "name": "bmad-glab-online-mydnrprl-issue",
+        "scopes": [
+          "api"
+        ],
+        "access_level": 40,
+        "expires_at": "2027-01-09",
+        "scope": "project",
+        "scope_id": 25
+      },
+      "code": {
+        "id": 53,
+        "name": "bmad-glab-online-mydnrprl-code",
+        "scopes": [
+          "api",
+          "write_repository"
+        ],
+        "access_level": 40,
+        "expires_at": "2027-01-09",
+        "scope": "project",
+        "scope_id": 26
+      },
+      "sync": {
+        "id": 54,
+        "name": "bmad-glab-online-mydnrprl-sync",
+        "scopes": [
+          "write_repository"
+        ],
+        "access_level": 40,
+        "expires_at": "2027-01-09",
+        "scope": "group",
+        "scope_id": 110
+      },
+      "developer": {
+        "kind": "personal_access_token",
+        "user_id": 53,
+        "scopes": [
+          "api",
+          "write_repository"
+        ]
+      }
+    },
+    "ci_variables": [
+      {
+        "key": "SMOKE_PROTECTED_VAR",
+        "protected": true,
+        "masked": true
+      },
+      {
+        "key": "SMOKE_PUBLIC_VAR",
+        "protected": false,
+        "masked": false
+      },
+      {
+        "key": "SMOKE_PUSH_TOKEN",
+        "protected": false,
+        "masked": true
+      }
+    ],
+    "milestone": {
+      "id": 13,
+      "iid": 1,
+      "title": "Online Smoke M1",
+      "url": "https://orlando-explaining-vitamins-hollywood.trycloudflare.com/bmad-glab-online-mydnrprl/planning/issues/-/milestones/1"
+    },
+    "issues": {
+      "epic": {
+        "iid": 1,
+        "url": "https://orlando-explaining-vitamins-hollywood.trycloudflare.com/bmad-glab-online-mydnrprl/planning/issues/-/work_items/1"
+      },
+      "blocker": {
+        "iid": 2,
+        "url": "https://orlando-explaining-vitamins-hollywood.trycloudflare.com/bmad-glab-online-mydnrprl/planning/issues/-/work_items/2"
+      },
+      "link_target": {
+        "iid": 3,
+        "url": "https://orlando-explaining-vitamins-hollywood.trycloudflare.com/bmad-glab-online-mydnrprl/planning/issues/-/work_items/3"
+      },
+      "primary": {
+        "iid": 4,
+        "url": "https://orlando-explaining-vitamins-hollywood.trycloudflare.com/bmad-glab-online-mydnrprl/planning/issues/-/work_items/4"
+      },
+      "closed_no_mr": {
+        "iid": 5,
+        "url": "https://orlando-explaining-vitamins-hollywood.trycloudflare.com/bmad-glab-online-mydnrprl/planning/issues/-/work_items/5"
+      },
+      "content_sync": {
+        "iid": 6,
+        "url": "https://orlando-explaining-vitamins-hollywood.trycloudflare.com/bmad-glab-online-mydnrprl/planning/issues/-/work_items/6"
+      },
+      "materialize": {
+        "iid": 7,
+        "url": "https://orlando-explaining-vitamins-hollywood.trycloudflare.com/bmad-glab-online-mydnrprl/planning/issues/-/work_items/7"
+      },
+      "developer_guard": {
+        "iid": 8,
+        "url": "https://orlando-explaining-vitamins-hollywood.trycloudflare.com/bmad-glab-online-mydnrprl/planning/issues/-/work_items/8"
+      },
+      "failed_pipeline_guard": {
+        "iid": 9,
+        "url": "https://orlando-explaining-vitamins-hollywood.trycloudflare.com/bmad-glab-online-mydnrprl/planning/issues/-/work_items/9"
+      },
+      "lease": {
+        "iid": 10,
+        "url": "https://orlando-explaining-vitamins-hollywood.trycloudflare.com/bmad-glab-online-mydnrprl/planning/issues/-/work_items/10"
+      },
+      "hitl": {
+        "iid": 11,
+        "url": "https://orlando-explaining-vitamins-hollywood.trycloudflare.com/bmad-glab-online-mydnrprl/planning/issues/-/work_items/11"
+      },
+      "triage": {
+        "iid": 12,
+        "url": "https://orlando-explaining-vitamins-hollywood.trycloudflare.com/bmad-glab-online-mydnrprl/planning/issues/-/work_items/12"
+      },
+      "webhook": {
+        "iid": 13,
+        "url": "https://orlando-explaining-vitamins-hollywood.trycloudflare.com/bmad-glab-online-mydnrprl/planning/issues/-/work_items/13"
+      }
+    },
+    "code_initial_commit": "1dce7faed73a67bb6b94efe8804ae4b1b32cb44d",
+    "runner": {
+      "id": 11,
+      "description": "bmad-glab-online-mydnrprl-runner",
+      "tags": [
+        "bmad-online"
+      ],
+      "status": "online"
+    },
+    "primary_mr": {
+      "iid": 1,
+      "url": "https://orlando-explaining-vitamins-hollywood.trycloudflare.com/bmad-glab-online-mydnrprl/delivery/code/-/merge_requests/1",
+      "sha": "683298d0f272adc65541f69fc130f1faf22ad9fd",
+      "closing_reference": "Closes bmad-glab-online-mydnrprl/planning/issues#4"
+    },
+    "developer_mr": {
+      "iid": 2,
+      "state": "opened",
+      "branch": "story/1.5",
+      "head": "272f28df511fb7e620b45482a93b5fc3df719a5d"
+    },
+    "failed_mr": {
+      "iid": 3,
+      "state": "opened",
+      "pipeline_id": 105
+    },
+    "pending_mr": {
+      "iid": 4,
+      "pipeline_id": 107
+    },
+    "no_checks_mr": {
+      "iid": 5,
+      "state": "no-checks"
+    },
+    "primary_mr_merged": {
+      "iid": 1,
+      "state": "merged",
+      "merged_at": "2027-01-02T00:08:28.756Z",
+      "merge_commit_sha": "755a7bec9a0a739a5db5f33264ba88d91fbf6e7b"
+    },
+    "primary_issue_closed": {
+      "iid": 4,
+      "state": "closed",
+      "closed_at": "2027-01-02T00:08:31.780Z"
+    },
+    "trigger_token": {
+      "id": 4,
+      "description": "bmad-glab-online-trigger",
+      "token": "[redacted]"
+    },
+    "trigger_pipeline": {
+      "id": 112,
+      "source": "trigger",
+      "status": "success"
+    },
+    "schedule": {
+      "id": 4,
+      "description": "bmad-glab-online-schedule",
+      "pipeline_id": 113
+    },
+    "webhook": {
+      "id": 4,
+      "url": "https://flex-adams-clara-damaged.trycloudflare.com",
+      "pipeline_id": 114
+    }
+  },
+  "policy_digest_demo": "f5267d1c844a3b6e92c3c4e9bcd6712a2c240d7235173e92005d9f7972cb9f6f",
+  "workdir": "/root/.cache/bmad-glab-online-HVmqW1/repo"
+}

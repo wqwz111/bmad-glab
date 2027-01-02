@@ -1,0 +1,23 @@
+{
+  "schema_version": "0.1.0",
+  "collection_status": "COLLECTED",
+  "gate_status": "PASS",
+  "gate_basis": "priority_thresholds",
+  "source_sha": "5adb5b1da6b609792c9287caed73b7ed43b3d768",
+  "runKey": "story-5.1",
+  "target": {
+    "type": "story",
+    "id": "5.1"
+  },
+  "blockers": [],
+  "p0_status": "MET",
+  "p1_status": "MET",
+  "overall_status": "MET",
+  "critical_open": 0,
+  "gate_policy": {
+    "p0_required": 100,
+    "p1_target": 90,
+    "p1_minimum": 80,
+    "overall_minimum": 80
+  }
+}
