@@ -39,7 +39,7 @@ issue_repo: "wqwz111/bmad-glab"
 
 ## Story Coverage Matrix
 
-| **S1** | 真实 GitLab 在线验证、可复用 smoke 与 v0.1.0 遗留项收口 | E05-REQ-01, E05-REQ-02, E05-REQ-03, E05-REQ-04, E05-REQ-05 | INV-1, INV-2, INV-3, INV-4, INV-5 | OKR-1, OKR-2, OKR-3, OKR-4, OKR-5, OKR-6 |
+| **S1** | 真实 GitLab 在线验证、可复用 smoke 与 v0.1.0 遗留项收口 | E05-REQ-01, E05-REQ-02, E05-REQ-03, E05-REQ-04, E05-REQ-05 | INV-1, INV-2, INV-3, INV-4, INV-5 | OKR-6 |
 
 ## Done when
 

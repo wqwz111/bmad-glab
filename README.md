@@ -72,7 +72,7 @@ bmad-glab 仓库自身由 BMAD v7 与 bmad-gh（GitHub Issues store）管理。�
 
 ## 验证边界
 
-默认 `npm test`、`npm run check`、`npm run test:host-compat` 与 GitHub Actions CI 保持离线：GitLab 边界使用 fake glab、临时 Git 仓库、临时 BMAD 工单树与 API/CI 契约测试，不需要真实凭据或网络。
+默认 `npm test`、`npm run check`、`npm run test:host-compat` 与 GitHub Actions CI 中的测试执行不访问真实 GitLab、模型端点或其他外部服务，也不需要 GitLab/模型凭据：GitLab 边界使用 fake glab、临时 Git 仓库、临时 BMAD 工单树与 API/CI 契约测试。GitHub Actions 运行器自身仍从 GitHub/npm 拉取 actions 与依赖。
 
 真实 GitLab 在线 smoke 通过显式环境变量启用：
 

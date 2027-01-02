@@ -29,7 +29,7 @@ GitHub Actions 在干净的 `ubuntu-latest` checkout 上运行。CI 保留完整
 
 ## 真实 GitLab 在线 smoke
 
-默认测试不访问网络。真实在线验证使用独立、显式门控的入口：
+默认测试不访问真实 GitLab、模型端点或其他外部服务，也不需要 GitLab/模型凭据；GitHub Actions 运行器自身仍拉取 actions 与 npm 依赖。真实在线验证使用独立、显式门控的入口：
 
 ~~~bash
 BMAD_ONLINE_GITLAB=1 \
@@ -40,7 +40,7 @@ node scripts/online/gitlab-smoke.mjs --output <report.json>
 
 - `scripts/online/gitlab-smoke.mjs` 默认关闭；未设置 `BMAD_ONLINE_GITLAB=1` 时返回 `status=disabled`，不访问网络。
 - 脚本使用标准 `glab api` / GitLab REST API v4、仓库外临时目录、0600 凭据文件和统一脱敏；不写入或打印任何 token。
-- `scripts/online/colab-gitlab-helper.sh` 仅用于临时 Colab 环境安装/启动 shell Runner 与 webhook relay/tunnel，不包含凭据。
+- `scripts/online/colab-gitlab-helper.sh` 仅用于临时 Colab 环境安装/启动 shell Runner 与 webhook relay/tunnel；webhook relay/tunnel 在检查结束时停止，Helper 本身不包含凭据。
 - 在临时 GitLab CE 19.7.0（Free plan）上已真实执行嵌套 namespace、issue-first store、labels/milestones、issue links、跨项目 MR/closing/merge proof、Sync/Content Sync、Pipeline 五态、Runner/受保护变量、PAT/CI_JOB_TOKEN 推送、schedule/trigger/webhook、Autopilot 守卫与真实 DeepSeek 隔离调用。项目路径、IID、命令、时间、限制与脱敏报告见 `_bmad-output/gitlab-online-verification-result.md`、`_bmad-output/test-artifacts/online/gitlab-smoke-report.json` 与 `_bmad-output/test-artifacts/online/deepseek-model-evidence.json`。
 - 在线 smoke 的缺陷修复全部先写失败行为测试：`tests/bmad-glab/sync.test.mjs`、`tests/bmad-glab/webhook-release.test.mjs` 与 `tests/bmad-glab/ci-runner-push.test.mjs` 分别覆盖 GitLab description 尾随换行、issue hook IID 形状和 Runner `insteadOf/extraHeader` 覆盖 PAT 推送。
 
