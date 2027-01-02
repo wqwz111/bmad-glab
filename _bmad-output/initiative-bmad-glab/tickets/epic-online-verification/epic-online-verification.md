@@ -1,7 +1,7 @@
 ---
 tracker_id: "21"
 remote: "https://github.com/wqwz111/bmad-glab/issues/21"
-tracker_status: "in-progress"
+tracker_status: "done"
 type: epic
 title: "真实 GitLab 在线验证与 v0.1.0 遗留项收口"
 parent: "initiative-bmad-glab"

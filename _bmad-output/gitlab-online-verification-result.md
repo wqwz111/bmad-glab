@@ -96,7 +96,7 @@ issue IID 资源：`#1` epic、`#2` blocker、`#3` parent/link target、`#4` pri
 | `node scripts/ticket-trace-check.mjs` | 通过：trace clean、无 uncovered/dangling/covers_drift/unmapped_okrs，5 个 epic 均 clean |
 | `node skills/bmad-glab-autopilot/scripts/autopilot.mjs --check --strict --policy skills/bmad-glab-autopilot/assets/glab-intake.toml` | 通过：policy v2，0 errors |
 | `node skills/bmad-glab-story-context/scripts/validate-tea-gate.mjs --project-root . --story 5.1 --run-key story-5.1` | 通过：TEA 4.10.3 PASS，source_sha `5adb5b1…` |
-| `npm run release:check` | 见交付提交的最终干净工作树结果；要求工作树 clean、版本 0.1.0、tag v0.1.0 不存在、TEA 5.1 gate PASS |
+| `npm run release:check` | 通过：`ok=true`、`status=passed`、`worktree.clean=true`、版本 0.1.0、tag v0.1.0 不存在，9 个 required commands（含 `ticket-trace-check.mjs` 与 TEA 5.1 gate）全部通过 |
 | `npm pack --dry-run` | 通过：`bmad-glab@0.1.0`，74 files |
 
 真实 job 关键输出：
@@ -153,9 +153,9 @@ issue IID 资源：`#1` epic、`#2` blocker、`#3` parent/link target、`#4` pri
 
 - 最终代码 revision：`5adb5b1da6b609792c9287caed73b7ed43b3d768`（在线 smoke、helper、open-mr、trace coverage 门禁与相关测试的最终修复）。
 - 真实在线报告：`_bmad-output/test-artifacts/online/gitlab-smoke-report.json`；模型证据：`_bmad-output/test-artifacts/online/deepseek-model-evidence.json`。
-- GitHub 交付：Epic E5 #21、Story 5.1 #22、缺陷 #23–#27（含 #26 报告状态与 #27 收口批次）完成后关闭；milestone #11 与 Initiative #6 按状态关闭；具体最终 issue/milestone 链接见最终交付报告与 GitHub 状态。
-- 本地工单树：Epic 5 及其 6 个 leaf 的 `tracker_status` 最终镜像为 `done`；交付前 22 tickets 中已有 16 done，最终关闭后达到 22 done。
-- Actions：代码/文档提交后等待最新 `CI` 与 `OpenCode v2 Host Regression` 均为 success；真实 run ID/URL 在最终交付报告中列出。
+- GitHub 交付：Epic E5 [#21](https://github.com/wqwz111/bmad-glab/issues/21)、Story [#22](https://github.com/wqwz111/bmad-glab/issues/22)、缺陷 [#23](https://github.com/wqwz111/bmad-glab/issues/23)、[#24](https://github.com/wqwz111/bmad-glab/issues/24)、[#25](https://github.com/wqwz111/bmad-glab/issues/25)、[#26](https://github.com/wqwz111/bmad-glab/issues/26)、[#27](https://github.com/wqwz111/bmad-glab/issues/27) 已全部关闭并完成 `/bmad accept` 审计；milestones [#11](https://github.com/wqwz111/bmad-glab/milestone/11) 与 [#6](https://github.com/wqwz111/bmad-glab/milestone/6) 已关闭（0 open）。
+- 本地工单树：BMAD Story Sync/Intake 已将 Epic 5 及其 5 个 bug 与 1 个 story leaf 的 `tracker_status` 镜像为 `done`，最终 22/22 tickets 为 done。
+- Actions：证据与门禁提交 `0c05401` 的真实 `CI`（[53230891842](https://github.com/wqwz111/bmad-glab/actions/runs/53230891842)）与 `OpenCode v2 Host Regression`（[53230891743](https://github.com/wqwz111/bmad-glab/actions/runs/53230891743)）均为 success；最终 docs-only 状态提交的 Actions run 在最终交付报告中列出。
 
 ## Result JSON
 
