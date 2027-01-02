@@ -14,7 +14,7 @@ admitted_at: "2027-01-02T00:34:20.000Z"
 admitted_from_hash: "sha256:f4f57ec598a6c710c3623213412bf72b1194d25c7cda7a8a252e98e5e8542304"
 issue_repo: "wqwz111/bmad-glab"
 assignee: "wqwz111"
-tracker_status: backlog
+tracker_status: done
 ---
 
 # 收口真实在线 smoke 评审发现的安全守卫与清理缺陷
