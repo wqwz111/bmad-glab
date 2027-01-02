@@ -75,6 +75,30 @@ export const ONLINE_STAGE_NAMES = Object.freeze([
   'opencode-v2',
 ]);
 
+export function isAuthorizationDenial(status) {
+  return [401, 403, 404].includes(Number(status));
+}
+
+export function isShaMismatchRejection(status) {
+  return Number(status) === 409;
+}
+
+export function resolveDefaultBranch(projectInfo) {
+  const branch =
+    typeof projectInfo?.default_branch === 'string' ? projectInfo.default_branch.trim() : '';
+  return branch || 'main';
+}
+
+export function summarizeReportStatus(report) {
+  const allowed = new Set(['passed', 'not_verified']);
+  const failed = (report?.checks ?? []).some((item) => !allowed.has(item.status));
+  if (failed) return { ok: false, status: 'failed' };
+  return {
+    ok: true,
+    status: (report?.limitations ?? []).length > 0 ? 'passed_with_limitations' : 'passed',
+  };
+}
+
 const SECRET_KEY_RE = /(?:token|secret|password|passwd|authorization|api[_-]?key)$/i;
 const SECRET_VALUE_PATTERNS = [
   [/\bglpat-[A-Za-z0-9_-]{8,}\b/g, '[redacted-token]'],
@@ -335,13 +359,23 @@ function makeAskpass(ctx) {
   return askpass;
 }
 
-async function runGit(ctx, args, { token = '', cwd = ctx.workdir, allowFailure = false } = {}) {
+export async function runGit(
+  ctx,
+  args,
+  { token = '', cwd = ctx.workdir, allowFailure = false } = {},
+) {
   const env = safeChildEnv(process.env, {
     GIT_ASKPASS: makeAskpass(ctx),
     GIT_TERMINAL_PROMPT: '0',
+    GIT_CONFIG_GLOBAL: process.platform === 'win32' ? 'NUL' : '/dev/null',
+    GIT_CONFIG_NOSYSTEM: '1',
     ...(token ? { BMAD_GLAB_GIT_PASSWORD: token } : {}),
   });
-  const result = await runCommand('git', args, { cwd, env, timeoutMs: 120_000 });
+  const result = await runCommand('git', ['-c', 'credential.helper=', ...args], {
+    cwd,
+    env,
+    timeoutMs: 120_000,
+  });
   if (result.status !== 0 && !allowFailure) {
     throw new OnlineError('git_failed', sanitizeText(ctx, result.stderr || result.stdout));
   }
@@ -352,13 +386,13 @@ function sleep(ms) {
   return new Promise((resolve) => setTimeout(resolve, ms));
 }
 
-function recordCheck(report, name, status, details = {}) {
-  report.checks.push({ name, status, ...details });
+export function recordCheck(report, name, status, details = {}) {
+  report.checks.push({ ...details, name, status });
 }
 
-function recordLimitation(report, name, reason, details = {}) {
-  report.limitations.push({ name, reason, ...details });
-  report.checks.push({ name, status: 'not_verified', reason, ...details });
+export function recordLimitation(report, name, reason, details = {}) {
+  report.limitations.push({ ...details, name, reason });
+  report.checks.push({ ...details, name, status: 'not_verified', reason });
 }
 
 function addResource(report, key, value) {
@@ -372,6 +406,27 @@ function expirationDate(days = 7) {
 function writePrivateFile(file, content) {
   writeFileSync(file, content, { mode: 0o600 });
   chmodSync(file, 0o600);
+}
+
+export async function withPrivateTempFiles(ctx, entries, callback) {
+  const files = [];
+  try {
+    for (const { path: file, content } of entries) {
+      const resolved = path.resolve(file);
+      const root = path.resolve(ctx.tempDir);
+      if (resolved !== root && !resolved.startsWith(`${root}${path.sep}`)) {
+        throw new OnlineError(
+          'temp_secret_path_invalid',
+          'temporary secret file must be inside tempDir',
+        );
+      }
+      writePrivateFile(resolved, content);
+      files.push(resolved);
+    }
+    return await callback();
+  } finally {
+    for (const file of files) rmSync(file, { force: true });
+  }
 }
 
 async function waitFor(fn, { timeoutMs = 120_000, intervalMs = 2000, label = 'condition' } = {}) {
@@ -681,13 +736,14 @@ async function setupTokenIsolation(ctx, report) {
   details.issue_token_read_issue = issueRead.ok;
   details.issue_token_code_project_status = issueCodeAttempt.status;
   details.issue_token_code_project_denied =
-    !issueCodeAttempt.ok && [401, 403, 404].includes(issueCodeAttempt.status);
+    !issueCodeAttempt.ok && isAuthorizationDenial(issueCodeAttempt.status);
   details.code_token_read_code = codeRead.ok;
   details.code_token_issue_project_status = codeIssueAttempt.status;
   details.code_token_issue_project_denied =
-    !codeIssueAttempt.ok && [401, 403, 404].includes(codeIssueAttempt.status);
+    !codeIssueAttempt.ok && isAuthorizationDenial(codeIssueAttempt.status);
   details.sync_token_api_status = syncApiAttempt.status;
-  details.sync_token_api_denied = !syncApiAttempt.ok;
+  details.sync_token_api_denied =
+    !syncApiAttempt.ok && isAuthorizationDenial(syncApiAttempt.status);
   const ok =
     issueRead.ok &&
     details.issue_token_code_project_denied &&
@@ -820,7 +876,7 @@ async function runPipelineStateChecks(ctx, report) {
     mainPipeline.status === 'success' && protectedPresent && publicPresent ? 'passed' : 'failed',
     {
       pipeline_id: mainPipeline.id,
-      status: mainPipeline.status,
+      pipeline_status: mainPipeline.status,
       source: mainPipeline.source,
       protected_var_present: protectedPresent,
       public_var_present: publicPresent,
@@ -849,7 +905,7 @@ async function runPipelineStateChecks(ctx, report) {
     varsLog.includes('UNPROTECTED_BRANCH_PUBLIC_VAR_PRESENT=yes');
   recordCheck(report, 'pipeline-protected-variables', unprotectedVarsPassed ? 'passed' : 'failed', {
     pipeline_id: varsPipeline.id,
-    status: varsPipeline.status,
+    pipeline_status: varsPipeline.status,
     protected_var_present: varsLog.includes('UNPROTECTED_BRANCH_PROTECTED_VAR_PRESENT=yes'),
     public_var_present: varsLog.includes('UNPROTECTED_BRANCH_PUBLIC_VAR_PRESENT=yes'),
   });
@@ -997,7 +1053,11 @@ async function runMrAndSyncChecks(ctx, report) {
   recordCheck(
     report,
     'merge-sha-guard',
-    !wrongMerge.ok && afterWrongMerge.state === 'opened' ? 'passed' : 'failed',
+    !wrongMerge.ok &&
+      isShaMismatchRejection(wrongMerge.status) &&
+      afterWrongMerge.state === 'opened'
+      ? 'passed'
+      : 'failed',
     {
       http_status: wrongMerge.status,
       mr_state_after: afterWrongMerge.state,
@@ -1090,7 +1150,7 @@ async function runMrAndSyncChecks(ctx, report) {
       method: 'POST',
       data: {
         source_branch: devBranch,
-        target_branch: ctx.codeProjectInfo.default_branch,
+        target_branch: ctx.defaultBranch,
         title: '[Story 1.5] Developer-authored MR',
         description: `Closes ${ctx.issuePath}#${ctx.issues.developer.iid}`,
       },
@@ -1153,7 +1213,7 @@ async function runMrAndSyncChecks(ctx, report) {
     ctx,
     {
       source_branch: failedBranch,
-      target_branch: ctx.codeProjectInfo.default_branch,
+      target_branch: ctx.defaultBranch,
       title: '[Story 1.6] Failed CI MR',
       description: `Closes ${ctx.issuePath}#${ctx.issues.failed.iid}`,
     },
@@ -1210,7 +1270,7 @@ async function runMrAndSyncChecks(ctx, report) {
     ctx,
     {
       source_branch: 'smoke/pending-ci',
-      target_branch: ctx.codeProjectInfo.default_branch,
+      target_branch: ctx.defaultBranch,
       title: '[Smoke] Pending CI',
       description: 'Manual job keeps this MR pending.',
     },
@@ -1256,7 +1316,7 @@ async function runMrAndSyncChecks(ctx, report) {
     ctx,
     {
       source_branch: 'smoke/no-ci',
-      target_branch: ctx.codeProjectInfo.default_branch,
+      target_branch: ctx.defaultBranch,
       title: '[Smoke] No CI',
       description: 'No pipeline expected.',
     },
@@ -1328,16 +1388,38 @@ async function runMrAndSyncChecks(ctx, report) {
     ctx.tokens.code,
     `/projects/${ctx.codeProject.encodedPath}/repository/branches/ci-job-token-probe`,
   );
-  recordLimitation(
-    report,
-    'runner-ci-job-token-push',
-    jobBranch.ok ? 'ci_job_token_push_accepted' : 'gitlab_policy_rejected_ci_job_token_push',
-    {
+  const jobJobs = await listPipelineJobs(ctx.codeProject, jobPipeline.id, { env: ctx.codeEnv });
+  const jobProbe = jobJobs.find((job) => job.name === 'smoke:job-token-push') ?? jobJobs[0];
+  const jobProbeLog = jobProbe ? await jobLog(ctx, ctx.codeProject, jobProbe.id) : '';
+  const acceptedMarker = jobProbeLog.includes('CI_JOB_TOKEN_PUSH=accepted');
+  const rejectedMarker = jobProbeLog.includes('CI_JOB_TOKEN_PUSH=rejected');
+  if (acceptedMarker && jobBranch.ok) {
+    recordCheck(report, 'runner-ci-job-token-push', 'passed', {
+      pipeline_id: jobPipeline.id,
+      pipeline_status: jobPipeline.status,
+      pushed_branch_present: true,
+    });
+  } else if (rejectedMarker && !jobBranch.ok) {
+    recordLimitation(
+      report,
+      'runner-ci-job-token-push',
+      'gitlab_policy_rejected_ci_job_token_push',
+      {
+        pipeline_id: jobPipeline.id,
+        pipeline_status: jobPipeline.status,
+        pushed_branch_present: false,
+      },
+    );
+  } else {
+    recordCheck(report, 'runner-ci-job-token-push', 'failed', {
+      reason: 'ci_job_token_probe_ambiguous',
       pipeline_id: jobPipeline.id,
       pipeline_status: jobPipeline.status,
       pushed_branch_present: jobBranch.ok,
-    },
-  );
+      accepted_marker: acceptedMarker,
+      rejected_marker: rejectedMarker,
+    });
+  }
   await runGit(ctx, ['checkout', 'main'], { token: ctx.tokens.code });
 
   // Auto-merge primary MR: first with a real forbidden path, then with safe policy.
@@ -1522,7 +1604,7 @@ async function runSyncChecks(ctx, report) {
   );
   const initialStatus = body.json?.items?.find((item) => item.ref === '1.3')?.status;
   recordCheck(report, 'content-sync-baseline', initialStatus === 'noop' ? 'passed' : 'failed', {
-    status: initialStatus,
+    sync_status: initialStatus,
   });
   // Modify local body then sync to real issue.
   const storyPath = path.join(
@@ -1885,7 +1967,7 @@ async function runTriggerAndScheduleChecks(ctx, report) {
     {
       pipeline_id: triggerWait.id,
       source: triggerWait.source,
-      status: triggerWait.status,
+      pipeline_status: triggerWait.status,
     },
   );
   addResource(report, 'trigger_pipeline', {
@@ -1927,7 +2009,7 @@ async function runTriggerAndScheduleChecks(ctx, report) {
       schedule_id: schedule.id,
       pipeline_id: scheduleWait.id,
       source: scheduleWait.source,
-      status: scheduleWait.status,
+      pipeline_status: scheduleWait.status,
     },
   );
   addResource(report, 'schedule', {
@@ -2132,22 +2214,38 @@ async function runWebhookRelayChecks(ctx, report) {
   registerSecret(ctx, secret);
   const triggerTokenFile = path.join(ctx.tempDir, 'relay-trigger-token.txt');
   const secretFile = path.join(ctx.tempDir, 'relay-secret.txt');
-  writePrivateFile(triggerTokenFile, ctx.triggerToken);
-  writePrivateFile(secretFile, secret);
   const remoteHelper = '/root/bmad-glab-online-helper.sh';
   const remoteRelay = '/root/bmad-glab-webhook-relay.mjs';
   const remoteSecret = '/root/bmad-glab-relay-secret.txt';
   const remoteTrigger = '/root/bmad-glab-relay-trigger.txt';
-  await colabUpload(
-    ctx,
-    path.join(REPO_ROOT, 'scripts/online/colab-gitlab-helper.sh'),
-    remoteHelper,
-  );
-  await colabUpload(ctx, SCRIPT_PATHS.relay, remoteRelay);
-  await colabUpload(ctx, secretFile, remoteSecret);
-  await colabUpload(ctx, triggerTokenFile, remoteTrigger);
-  rmSync(secretFile, { force: true });
-  rmSync(triggerTokenFile, { force: true });
+  let secretUploaded = false;
+  let triggerUploaded = false;
+  try {
+    await withPrivateTempFiles(
+      ctx,
+      [
+        { path: triggerTokenFile, content: ctx.triggerToken },
+        { path: secretFile, content: secret },
+      ],
+      async () => {
+        await colabUpload(ctx, SCRIPT_PATHS.colabHelper, remoteHelper);
+        await colabUpload(ctx, SCRIPT_PATHS.relay, remoteRelay);
+        await colabUpload(ctx, secretFile, remoteSecret);
+        secretUploaded = true;
+        await colabUpload(ctx, triggerTokenFile, remoteTrigger);
+        triggerUploaded = true;
+      },
+    );
+  } catch (error) {
+    if (secretUploaded || triggerUploaded) {
+      try {
+        await colabExec(ctx, `rm -f ${remoteSecret} ${remoteTrigger}`);
+      } catch {
+        // Best-effort remote cleanup; start-relay also removes the files on exit.
+      }
+    }
+    throw error;
+  }
   const relayPort = 9123;
   const relay = await colabExec(
     ctx,
@@ -2323,17 +2421,35 @@ async function setupRunner(ctx, report) {
     return runner;
   }
   const runnerTokenFile = path.join(ctx.tempDir, 'runner-token.txt');
-  writePrivateFile(runnerTokenFile, `${runner.token}\n`);
   const remoteHelper = '/root/bmad-glab-online-helper.sh';
   const remoteToken = `/root/bmad-glab-runner-token-${ctx.suffix}.txt`;
-  await colabUpload(ctx, SCRIPT_PATHS.colabHelper, remoteHelper);
-  await colabUpload(ctx, runnerTokenFile, remoteToken);
-  rmSync(runnerTokenFile, { force: true });
   const runnerWork = `/root/gitlab-runner-work-${ctx.suffix}`;
-  const install = await colabExec(
-    ctx,
-    `bash ${remoteHelper} install-runner ${remoteToken} ${runnerName} http://127.0.0.1:8929 ${runnerWork}`,
-  );
+  let tokenUploaded = false;
+  let install;
+  try {
+    await withPrivateTempFiles(
+      ctx,
+      [{ path: runnerTokenFile, content: `${runner.token}\n` }],
+      async () => {
+        await colabUpload(ctx, SCRIPT_PATHS.colabHelper, remoteHelper);
+        await colabUpload(ctx, runnerTokenFile, remoteToken);
+      },
+    );
+    tokenUploaded = true;
+    install = await colabExec(
+      ctx,
+      `bash ${remoteHelper} install-runner ${remoteToken} ${runnerName} http://127.0.0.1:8929 ${runnerWork}`,
+    );
+  } catch (error) {
+    if (tokenUploaded) {
+      try {
+        await colabExec(ctx, `rm -f ${remoteToken}`);
+      } catch {
+        // Best-effort remote cleanup; the helper also removes the token on exit.
+      }
+    }
+    throw error;
+  }
   const status = await waitFor(
     async () => {
       const info = await glabApiAs(ctx, ctx.rootToken, `/runners/${runner.id}`);
@@ -2343,7 +2459,7 @@ async function setupRunner(ctx, report) {
   );
   recordCheck(report, 'runner-online', status.status === 'online' ? 'passed' : 'failed', {
     runner_id: runner.id,
-    status: status.status,
+    runner_status: status.status,
     install_ms: install.duration_ms,
     colab_pid: install.stdout.match(/RUNNER_PID=(\d+)/)?.[1] ?? null,
   });
@@ -2363,6 +2479,8 @@ async function setupCiVariables(ctx) {
   ];
   const recorded = [];
   for (const variable of variables) {
+    let existing = false;
+    let effectiveMasked = variable.masked;
     let result = await glabApiAttempt(
       ctx,
       ctx.rootToken,
@@ -2370,6 +2488,7 @@ async function setupCiVariables(ctx) {
       { method: 'POST', data: variable },
     );
     if (!result.ok && result.status === 409) {
+      existing = true;
       result = await glabApiAttempt(
         ctx,
         ctx.rootToken,
@@ -2381,12 +2500,33 @@ async function setupCiVariables(ctx) {
       );
     }
     if (!result.ok && variable.masked && result.status === 400) {
-      result = await glabApiAttempt(
-        ctx,
-        ctx.rootToken,
-        `/projects/${ctx.codeProjectInfo.id}/variables`,
-        { method: 'POST', data: { ...variable, masked: false } },
-      );
+      if (variable.key === 'SMOKE_PUSH_TOKEN') {
+        throw new OnlineError(
+          'ci_variable_masking_required',
+          'SMOKE_PUSH_TOKEN must remain masked; refusing to store a real token unmasked',
+        );
+      }
+      effectiveMasked = false;
+      result = existing
+        ? await glabApiAttempt(
+            ctx,
+            ctx.rootToken,
+            `/projects/${ctx.codeProjectInfo.id}/variables/${variable.key}`,
+            {
+              method: 'PUT',
+              data: {
+                value: variable.value,
+                protected: variable.protected,
+                masked: false,
+              },
+            },
+          )
+        : await glabApiAttempt(
+            ctx,
+            ctx.rootToken,
+            `/projects/${ctx.codeProjectInfo.id}/variables`,
+            { method: 'POST', data: { ...variable, masked: false } },
+          );
     }
     if (!result.ok) {
       throw new OnlineError('ci_variable_setup_failed', `failed to set ${variable.key}`, {
@@ -2394,7 +2534,11 @@ async function setupCiVariables(ctx) {
         message: result.message,
       });
     }
-    recorded.push({ key: variable.key, protected: variable.protected, masked: variable.masked });
+    recorded.push({
+      key: variable.key,
+      protected: variable.protected,
+      masked: result.data?.masked ?? effectiveMasked,
+    });
   }
   return recorded;
 }
@@ -2440,6 +2584,7 @@ async function setupResources(ctx, report) {
       namespace_id: delivery.id,
       visibility: 'private',
       initialize_with_readme: true,
+      default_branch: 'main',
       description: 'bmad-glab online code project',
     },
   });
@@ -2448,6 +2593,14 @@ async function setupResources(ctx, report) {
   ctx.delivery = delivery;
   ctx.issueProjectInfo = issueProjectInfo;
   ctx.codeProjectInfo = codeProjectInfo;
+  ctx.defaultBranch = resolveDefaultBranch(codeProjectInfo);
+  if (ctx.defaultBranch !== 'main') {
+    throw new OnlineError(
+      'code_project_default_branch_unexpected',
+      'code project must use main so the smoke branch, trigger and schedule probes target the same ref',
+      { default_branch: ctx.defaultBranch },
+    );
+  }
   ctx.issuePath = issueProjectInfo.path_with_namespace;
   ctx.codePath = codeProjectInfo.path_with_namespace;
   ctx.issueProject = createProjectFromPath(ctx.host, ctx.issuePath);
@@ -2467,7 +2620,7 @@ async function setupResources(ctx, report) {
       id: codeProjectInfo.id,
       path: ctx.codePath,
       url: codeProjectInfo.web_url,
-      default_branch: codeProjectInfo.default_branch,
+      default_branch: ctx.defaultBranch,
     },
   });
 
@@ -3145,8 +3298,9 @@ export async function runOnlineSmoke(config) {
       report.resources.runner = { ...report.resources.runner, status: runnerInfo.data.status };
 
     report.finished_at = new Date().toISOString();
-    report.ok = report.checks.every((item) => item.status !== 'failed');
-    report.status = report.ok ? 'passed' : 'failed';
+    const summary = summarizeReportStatus(report);
+    report.ok = summary.ok;
+    report.status = summary.status;
     report.policy_digest_demo = policyDigest(
       loadPolicy(path.join(ctx.workdir, '_bmad/custom/glab-intake.toml')),
     );
